@@ -1,0 +1,19 @@
+﻿services:
+  mpk-gui:
+    build: .
+    container_name: mpk-sv-gui
+    restart: unless-stopped
+    ports:
+      - "8765:8765"
+    volumes:
+      - ./data:/data
+      - ./results:/results
+      - ./gui_state.json:/app/gui_state.json
+    environment:
+      - TZ=Europe/Moscow
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/api/state')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

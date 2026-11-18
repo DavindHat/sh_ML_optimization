@@ -1,0 +1,14 @@
+﻿.venv
+__pycache__
+*.pyc
+gui_demo
+gui_results
+output
+*.db
+*.csv
+*.xlsx
+*.png
+.vscode
+.idea
+.git
+Thumbs.db
