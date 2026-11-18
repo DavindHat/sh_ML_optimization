@@ -4,14 +4,17 @@
 Автоматизированная обработка осциллограмм процесса самовосстановления в МПК.
 
 Модульная архитектура:
-- csv_parser.py — парсер CSV файлов
+- csv_parser.py — парсер CSV файлов (обычный и "склеенный" форматы)
 - folder_parser.py — парсер структуры папок
 
 Особенности:
 - Триггер по току: rising edge = t=0, falling edge = конец СВ
 - U_breakdown = максимум напряжения во всём интервале СВ
+- График тока в полном логарифмическом масштабе (symlog)
 - Запись результатов в SQLite (с защитой от дубликатов)
-- Визуализация осциллограмм и зависимостей W(U), W(R_iso)
+- Экспорт таблицы результатов в CSV и Excel
+- Поддержка сохранения всего output в стороннюю директорию
+- GUI-выбор папок
 """
 
 import os
@@ -41,11 +44,31 @@ logger = logging.getLogger(__name__)
 # ============================================================================
 
 def safe_trapezoid(y, x):
-    """Совместимая функция интегрирования."""
+    """Совместимая функция интегрирования (np.trapezoid для numpy>=2.0, np.trapz для старых)."""
     if hasattr(np, 'trapezoid'):
         return np.trapezoid(y, x)
     else:
         return np.trapz(y, x)
+
+
+def choose_folder_gui(title: str = 'Выберите папку') -> Optional[str]:
+    """Открывает диалог выбора папки через tkinter."""
+    try:
+        from tkinter import Tk, filedialog
+        root = Tk()
+        root.withdraw()
+        root.attributes('-topmost', True)
+        
+        folder = filedialog.askdirectory(
+            title=title,
+            initialdir=os.path.expanduser('~')
+        )
+        
+        root.destroy()
+        return folder if folder else None
+    except ImportError:
+        logger.error("tkinter не установлен. Используйте аргумент командной строки.")
+        return None
 
 
 # ============================================================================
@@ -84,7 +107,6 @@ class SelfHealingAnalyzer:
         trigger_idx = transitions_up[0]
         trigger_time = time[trigger_idx]
         
-        # Ищем первое пересечение вниз после триггера
         transitions_down = np.where(np.diff(above_threshold.astype(int)) == -1)[0]
         transitions_down = transitions_down[transitions_down > trigger_idx]
         
@@ -108,14 +130,11 @@ class SelfHealingAnalyzer:
         if threshold is None:
             threshold = self.current_threshold
         
-        # Находим интервал СВ
         t_trigger, t_end = self.find_tsh_interval(time, current, threshold)
         
-        # Сдвигаем время так, чтобы триггер стал t=0
         time_shifted = time - t_trigger
         t_sh = t_end - t_trigger
         
-        # Берём данные строго в интервале [0, t_sh]
         mask = (time_shifted >= 0) & (time_shifted <= t_sh)
         time_slice = time_shifted[mask]
         voltage_slice = voltage[mask]
@@ -124,24 +143,16 @@ class SelfHealingAnalyzer:
         if len(time_slice) < 2:
             raise ValueError("Недостаточно данных в интервале t_sh для интегрирования")
         
-        # I_max — максимум тока в интервале СВ
         I_max = float(np.max(current_slice))
-        
-        # U_breakdown — МАКСИМУМ напряжения во всём интервале СВ
         U_breakdown = float(np.max(voltage_slice))
-        
-        # t_sh — длительность
         t_sh_val = float(t_sh)
         
-        # Интеграл действия тока: ∫I²dt
         I_squared = current_slice ** 2
         action_integral = float(safe_trapezoid(I_squared, time_slice))
         
-        # Интеграл мощности: ∫(I·U)dt
         power = current_slice * voltage_slice
         power_integral = float(safe_trapezoid(power, time_slice))
         
-        # Энергия: W = ∫(I·U)dt - 4·Rsq·∫I²dt
         energy = power_integral - 4 * self.rsq * action_integral
         
         return {
@@ -230,6 +241,142 @@ class DatabaseManager:
         conn.close()
         
         return [dict(zip(columns, row)) for row in rows]
+    
+    def export_to_csv(self, output_path: str):
+        """Экспортирует все записи из БД в CSV-файл."""
+        experiments = self.get_all_experiments()
+        
+        if not experiments:
+            logger.warning("Нет данных для экспорта в CSV")
+            return
+        
+        columns = [
+            'sample_name',
+            'I_max',
+            'U_breakdown',
+            't_sh',
+            'action_integral',
+            'energy',
+            'Rsq',
+            'threshold_I',
+            'isolation_resistance',
+            'path_I',
+            'path_U'
+        ]
+        
+        with open(output_path, 'w', newline='', encoding='utf-8-sig') as f:
+            f.write(','.join(columns) + '\n')
+            
+            for exp in experiments:
+                row = []
+                for col in columns:
+                    value = exp.get(col, '')
+                    if isinstance(value, float):
+                        if col == 't_sh':
+                            row.append(f'{value * 1e6:.6f}')
+                        elif col == 'action_integral':
+                            row.append(f'{value * 1e6:.6f}')
+                        elif col == 'energy':
+                            row.append(f'{value * 1e3:.6f}')
+                        else:
+                            row.append(f'{value:.6f}')
+                    elif value is None:
+                        row.append('')
+                    else:
+                        row.append(str(value))
+                f.write(','.join(row) + '\n')
+        
+        logger.info(f"Таблица результатов экспортирована: {output_path}")
+    
+    def export_to_excel(self, output_path: str):
+        """Экспортирует все записи из БД в Excel-файл (.xlsx)."""
+        try:
+            import openpyxl
+            from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
+        except ImportError:
+            logger.warning("Библиотека openpyxl не установлена. Excel-экспорт недоступен. "
+                          "Установите: pip install openpyxl")
+            return
+        
+        experiments = self.get_all_experiments()
+        
+        if not experiments:
+            logger.warning("Нет данных для экспорта в Excel")
+            return
+        
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Результаты СВ"
+        
+        headers = [
+            '№ образца',
+            'I_max (А)',
+            'U_breakdown (В)',
+            't_sh (мкс)',
+            'Действие тока (мА²·с)',
+            'Энергия СВ (мДж)',
+            'Rsq (Ом/кв)',
+            'Порог тока (А)',
+            'R изоляции (Ом)',
+            'Путь к току',
+            'Путь к напряжению'
+        ]
+        
+        header_font_white = Font(bold=True, size=11, color='FFFFFF')
+        header_fill = PatternFill(start_color='4472C4', end_color='4472C4', fill_type='solid')
+        thin_border = Border(
+            left=Side(style='thin'),
+            right=Side(style='thin'),
+            top=Side(style='thin'),
+            bottom=Side(style='thin')
+        )
+        
+        for col_idx, header in enumerate(headers, 1):
+            cell = ws.cell(row=1, column=col_idx, value=header)
+            cell.font = header_font_white
+            cell.fill = header_fill
+            cell.alignment = Alignment(horizontal='center')
+            cell.border = thin_border
+        
+        for row_idx, exp in enumerate(experiments, 2):
+            values = [
+                exp.get('sample_name', ''),
+                exp.get('I_max'),
+                exp.get('U_breakdown'),
+                exp.get('t_sh', 0) * 1e6 if exp.get('t_sh') else None,
+                exp.get('action_integral', 0) * 1e6 if exp.get('action_integral') else None,
+                exp.get('energy', 0) * 1e3 if exp.get('energy') else None,
+                exp.get('Rsq'),
+                exp.get('threshold_I'),
+                exp.get('isolation_resistance'),
+                exp.get('path_I', ''),
+                exp.get('path_U', '')
+            ]
+            
+            for col_idx, value in enumerate(values, 1):
+                cell = ws.cell(row=row_idx, column=col_idx, value=value)
+                cell.border = thin_border
+                
+                if isinstance(value, (int, float)):
+                    cell.number_format = '0.000'
+                    cell.alignment = Alignment(horizontal='center')
+        
+        for col in ws.columns:
+            max_length = 0
+            column = col[0].column_letter
+            for cell in col:
+                try:
+                    if len(str(cell.value)) > max_length:
+                        max_length = len(str(cell.value))
+                except:
+                    pass
+            adjusted_width = min(max_length + 2, 50)
+            ws.column_dimensions[column].width = adjusted_width
+        
+        ws.freeze_panes = 'A2'
+        
+        wb.save(output_path)
+        logger.info(f"Таблица результатов экспортирована в Excel: {output_path}")
 
 
 # ============================================================================
@@ -251,15 +398,9 @@ class Visualizer:
     ):
         """
         Строит график ТОЛЬКО ТОКА в полном логарифмическом масштабе (symlog по обеим осям).
-        
-        symlog используется вместо log, потому что:
-        - ток может быть отрицательным (шум до триггера)
-        - время начинается с 0 (log(0) = -∞)
-        symlog автоматически переключается на линейный масштаб вблизи нуля.
         """
         fig, ax = plt.subplots(figsize=(12, 7))
         
-        # Находим индекс триггера для сдвига времени
         above_threshold = current > threshold
         transitions_up = np.where(np.diff(above_threshold.astype(int)) == 1)[0]
         if len(transitions_up) > 0:
@@ -267,39 +408,31 @@ class Visualizer:
         else:
             trigger_idx = 0
         
-        # Сдвигаем время: t=0 в точке триггера, переводим в мкс
         time_us = (time - time[trigger_idx]) * 1e6
         
-        # Берём только данные в интервале [0, t_end]
         mask = (time_us >= 0) & (time_us <= metrics['t_end'] * 1e6)
         time_plot = time_us[mask]
         current_plot = current[mask]
         
-        # Строим модуль тока (логарифм отрицательных чисел не определён)
         ax.plot(time_plot, np.abs(current_plot), 'r-', linewidth=1.2, label='|Ток|')
         
-        # ПОЛНЫЙ ЛОГАРИФМИЧЕСКИЙ МАСШТАБ (symlog по обеим осям)
-        # linthresh — размер линейной области вокруг нуля
-        ax.set_yscale('symlog', linthresh=0.1)   # ±0.1 А линейно, дальше — логарифм
-        ax.set_xscale('symlog', linthresh=0.1)   # ±0.1 мкс линейно, дальше — логарифм
+        ax.set_yscale('symlog', linthresh=0.1)
+        ax.set_xscale('symlog', linthresh=0.1)
         
-        # Вертикальные линии
         ax.axvline(0, color='gray', linestyle='--', linewidth=1, alpha=0.7, 
-                label='t = 0 (триггер)')
+                   label='t = 0 (триггер)')
         ax.axvline(metrics['t_end'] * 1e6, color='g', linestyle='--', linewidth=1.5,
-                label=f't_end = {metrics["t_end"]*1e6:.2f} мкс')
+                   label=f't_end = {metrics["t_end"]*1e6:.2f} мкс')
         
-        # Порог тока
         ax.axhline(threshold, color='orange', linestyle=':', linewidth=1.5,
-                label=f'Порог = {threshold:.2f} А')
+                   label=f'Порог = {threshold:.2f} А')
         
         ax.set_xlabel('Время (мкс)', fontsize=12)
         ax.set_ylabel('|Ток| (А)', fontsize=12)
         ax.set_title(f'Осциллограмма тока образца {sample_name} (log-log масштаб)', fontsize=14)
         ax.legend(loc='upper right', fontsize=10)
-        ax.grid(True, alpha=0.3, which='both')  # сетка для обоих масштабов
+        ax.grid(True, alpha=0.3, which='both')
         
-        # Текстовая информация
         textstr = (
             f'I_max = {metrics["I_max"]:.3f} А\n'
             f't_sh = {metrics["t_sh"]*1e6:.3f} мкс\n'
@@ -333,7 +466,6 @@ class Visualizer:
             logger.warning("Нет валидных данных для построения графиков")
             return
         
-        # Зависимость W(U)
         U_values = [e['U_breakdown'] for e in valid_exp]
         W_values = [e['energy'] for e in valid_exp]
         
@@ -360,7 +492,6 @@ class Visualizer:
         logger.info(f"График W(U) сохранён: {save_path}")
         plt.close()
         
-        # Зависимость W(R_iso)
         exp_with_riso = [e for e in valid_exp if e.get('isolation_resistance') is not None]
         
         if exp_with_riso:
@@ -413,7 +544,6 @@ def process_experiments(
     db = DatabaseManager(db_path)
     visualizer = Visualizer()
     
-    # Получаем список экспериментов
     experiments = scan_experiments(input_dir)
     
     if not experiments:
@@ -427,11 +557,9 @@ def process_experiments(
         logger.info(f"Обработка образца: {sample_name} (папка: {experiment['folder_path']})")
         
         try:
-            # Парсим CSV файлы
             time_u, voltage = CsvParser.parse(experiment['C1_path'])
             time_i, current = CsvParser.parse(experiment['C2_path'])
             
-            # Проверяем длину массивов
             if len(time_u) != len(time_i):
                 logger.warning(
                     f"Образец {sample_name}: разная длина массивов времени "
@@ -444,7 +572,6 @@ def process_experiments(
                 time_i = time_i[:min_len]
                 current = current[:min_len]
             
-            # Определяем порог
             if threshold_percent is not None:
                 I_max_raw = np.max(np.abs(current))
                 threshold = I_max_raw * (threshold_percent / 100.0)
@@ -456,10 +583,8 @@ def process_experiments(
                 threshold = current_threshold
                 logger.info(f"Порог тока: {threshold:.3f} А (абсолютный)")
             
-            # Рассчитываем метрики
             metrics = analyzer.calculate_metrics(time_i, voltage, current, threshold)
             
-            # Данные для БД
             db_data = {
                 'sample_name': sample_name,
                 'path_I': experiment['C2_path'],
@@ -476,7 +601,6 @@ def process_experiments(
             
             db.insert_experiment(db_data)
             
-            # Строим график осциллограммы
             plot_path = os.path.join(output_dir, f'{sample_name}_oscillogram.png')
             visualizer.plot_oscillogram(
                 time_i, voltage, current, metrics, sample_name, threshold, plot_path
@@ -495,10 +619,16 @@ def process_experiments(
             traceback.print_exc()
             continue
     
-    # Строим графики зависимостей
     logger.info("Построение графиков зависимостей...")
     all_experiments = db.get_all_experiments()
     visualizer.plot_dependencies(all_experiments, output_dir)
+    
+    logger.info("Экспорт таблицы результатов...")
+    csv_path = os.path.join(output_dir, 'results_table.csv')
+    db.export_to_csv(csv_path)
+    
+    excel_path = os.path.join(output_dir, 'results_table.xlsx')
+    db.export_to_excel(excel_path)
     
     logger.info(f"Обработка завершена. Результаты сохранены в {output_dir}")
     logger.info(f"База данных: {db_path}")
@@ -508,123 +638,109 @@ def process_experiments(
 # ТОЧКА ВХОДА
 # ============================================================================
 
-def choose_folder_gui() -> Optional[str]:
-    """Открывает диалог выбора папки через tkinter."""
-    try:
-        from tkinter import Tk, filedialog
-        root = Tk()
-        root.withdraw()  # Скрываем главное окно
-        root.attributes('-topmost', True)  # Поверх всех окон
-        
-        folder = filedialog.askdirectory(
-            title='Выберите папку с экспериментами',
-            initialdir=os.path.expanduser('~')
-        )
-        
-        root.destroy()
-        return folder if folder else None
-    except ImportError:
-        logger.error("tkinter не установлен. Используйте аргумент --input")
-        return None
-
 def main():
     arg_parser = argparse.ArgumentParser(
         description='Обработка осциллограмм процесса самовосстановления в МПК'
     )
     
     arg_parser.add_argument('--input', '-i', type=str, default=None,
-                           help='Абсолютный или относительный путь к папке с экспериментами. '
-                                'Пример: "C:\\Users\\pechn\\Desktop\\data" или "./data". '
-                                'Если не указан — откроется диалог выбора папки.')
-    arg_parser.add_argument('--output', '-o', type=str, default='./output',
-                           help='Директория для сохранения результатов (по умолчанию: ./output)')
+                           help='Путь к папке с экспериментами. Если не указан — диалог выбора.')
+    arg_parser.add_argument('--results-dir', '-r', type=str, default=None,
+                           help='Корневая папка для ВСЕХ результатов (БД + графики + таблицы). '
+                                'Если указан — переопределяет --output и --db.')
+    arg_parser.add_argument('--output', '-o', type=str, default=None,
+                           help='Папка для графиков/таблиц (используется, если --results-dir не указан)')
+    arg_parser.add_argument('--db', type=str, default=None,
+                           help='Путь к БД (используется, если --results-dir не указан)')
     arg_parser.add_argument('--threshold', '-t', type=float, default=2.0,
                            help='Абсолютный порог тока (А)')
     arg_parser.add_argument('--threshold-percent', '-tp', type=float, default=None,
                            help='Порог тока в %% от максимума (переопределяет --threshold)')
     arg_parser.add_argument('--rsq', type=float, default=2.0,
                            help='Сопротивление квадрата плёнки (Ом/кв)')
-    arg_parser.add_argument('--db', type=str, default='self_healing_data.db',
-                           help='Путь к базе данных SQLite')
     arg_parser.add_argument('--clear', action='store_true',
-                           help='Очистить базу данных перед запуском')
+                           help='Очистить БД перед запуском')
     arg_parser.add_argument('--gui', action='store_true',
-                           help='Открыть диалог выбора папки (если --input не указан)')
+                           help='Открыть диалог выбора входной папки')
+    arg_parser.add_argument('--gui-results', action='store_true',
+                           help='Открыть диалог выбора папки результатов')
     
     args = arg_parser.parse_args()
     
-    # Определяем входную папку
+    # ---------- Входная папка ----------
     input_dir = args.input
-    
     if input_dir is None:
         if args.gui:
-            input_dir = choose_folder_gui()
+            input_dir = choose_folder_gui('Выберите папку с экспериментами')
             if input_dir is None:
-                logger.error("Папка не выбрана. Завершение работы.")
+                logger.error("Папка не выбрана.")
                 return
-            logger.info(f"Выбрана папка: {input_dir}")
         else:
-            # Интерактивный запрос пути
-            print("\n" + "="*70)
-            print("Путь к папке не указан. Введите путь вручную или нажмите Enter")
-            print("для открытия диалога выбора папки.")
-            print("="*70)
-            print("Примеры путей:")
-            print("  Windows: C:\\Users\\pechn\\Desktop\\data")
-            print("  Windows: D:\\Experiments\\2026\\sample_set")
-            print("  Linux:   /home/user/data")
-            print("  Относительный: ./data  или  ../experiments")
-            print("="*70)
-            
-            input_dir = input("\nВведите путь к папке: ").strip().strip('"').strip("'")
-            
+            print("\nВведите путь к папке с экспериментами (или Enter для GUI-выбора):")
+            input_dir = input().strip().strip('"').strip("'")
             if not input_dir:
-                input_dir = choose_folder_gui()
+                input_dir = choose_folder_gui('Выберите папку с экспериментами')
                 if input_dir is None:
-                    logger.error("Папка не выбрана. Завершение работы.")
+                    logger.error("Папка не выбрана.")
                     return
-            logger.info(f"Введена папка: {input_dir}")
     
-    # Нормализуем путь (преобразуем в абсолютный, убираем лишние слеши)
-    input_dir = os.path.normpath(input_dir)
-    
+    input_dir = os.path.abspath(os.path.normpath(input_dir))
     if not os.path.isdir(input_dir):
         logger.error(f"Входная директория не существует: {input_dir}")
-        logger.error(f"Текущая рабочая папка: {os.getcwd()}")
-        logger.error("Проверьте путь и попробуйте снова.")
         return
     
-    # Нормализуем путь к БД (чтобы она создавалась в текущей папке)
-    if not os.path.isabs(args.db):
-        args.db = os.path.join(os.getcwd(), args.db)
+    # ---------- Папка результатов ----------
+    script_dir = os.path.dirname(os.path.abspath(__file__))
     
-    # Нормализуем путь к output
-    if not os.path.isabs(args.output):
-        args.output = os.path.join(os.getcwd(), args.output)
+    if args.results_dir is not None:
+        results_root = os.path.abspath(os.path.normpath(args.results_dir))
+        output_dir = os.path.join(results_root, 'graphs')
+        db_path = os.path.join(results_root, 'self_healing_data.db')
+        logger.info(f"Корневая папка результатов: {results_root}")
+    elif args.gui_results:
+        results_root = choose_folder_gui('Выберите папку для сохранения результатов')
+        if results_root is None:
+            logger.error("Папка результатов не выбрана.")
+            return
+        results_root = os.path.abspath(os.path.normpath(results_root))
+        output_dir = os.path.join(results_root, 'graphs')
+        db_path = os.path.join(results_root, 'self_healing_data.db')
+        logger.info(f"Выбрана папка результатов: {results_root}")
+    else:
+        if args.output is None:
+            output_dir = os.path.join(script_dir, 'output')
+        else:
+            output_dir = os.path.abspath(os.path.normpath(args.output))
+        
+        if args.db is None:
+            db_path = os.path.join(script_dir, 'self_healing_data.db')
+        else:
+            db_path = os.path.abspath(os.path.normpath(args.db))
     
-    # Очистка БД если запрошено
-    if args.clear and os.path.exists(args.db):
-        os.remove(args.db)
-        logger.info(f"База данных удалена: {args.db}")
+    os.makedirs(output_dir, exist_ok=True)
+    os.makedirs(os.path.dirname(db_path), exist_ok=True)
     
-    # Выводим сводку параметров
+    if args.clear and os.path.exists(db_path):
+        os.remove(db_path)
+        logger.info(f"База данных удалена: {db_path}")
+    
     print("\n" + "="*70)
     print("ПАРАМЕТРЫ ЗАПУСКА")
     print("="*70)
-    print(f"  Входная папка:    {input_dir}")
-    print(f"  Папка результатов: {args.output}")
-    print(f"  База данных:      {args.db}")
-    print(f"  Порог тока:       {args.threshold} А")
-    print(f"  Rsq:              {args.rsq} Ом/кв")
+    print(f"  Входная папка:     {input_dir}")
+    print(f"  Папка результатов: {output_dir}")
+    print(f"  База данных:       {db_path}")
+    print(f"  Порог тока:        {args.threshold} А")
+    print(f"  Rsq:               {args.rsq} Ом/кв")
     print("="*70 + "\n")
     
     process_experiments(
         input_dir=input_dir,
-        output_dir=args.output,
+        output_dir=output_dir,
         current_threshold=args.threshold,
         threshold_percent=args.threshold_percent,
         rsq=args.rsq,
-        db_path=args.db
+        db_path=db_path
     )
 
 

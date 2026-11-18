@@ -1,0 +1,12 @@
+﻿sample_name,I_max,U_breakdown,t_sh,action_integral,energy,Rsq,threshold_I,isolation_resistance,path_I,path_U
+01,60.833340,1433.333000,13.674400,1523.449518,110.131607,2.000000,2.000000,,C:\Users\pechn\Desktop\data\01\usr_wf_C2_data (3).csv,C:\Users\pechn\Desktop\data\01\usr_wf_C1_data (3).csv
+02,62.166670,1433.333000,14.088800,1480.164857,112.218068,2.000000,2.000000,,C:\Users\pechn\Desktop\data\02\usr_wf_C2_data (3).csv,C:\Users\pechn\Desktop\data\02\usr_wf_C1_data (3).csv
+05,35.333330,883.333400,18.113600,427.564810,55.372505,2.000000,2.000000,,C:\Users\pechn\Desktop\data\05\usr_wf_C2_data (3).csv,C:\Users\pechn\Desktop\data\05\usr_wf_C1_data (3).csv
+06,35.000000,750.000000,16.524800,422.170235,50.373491,2.000000,2.000000,,C:\Users\pechn\Desktop\data\06\usr_wf_C2_data (3).csv,C:\Users\pechn\Desktop\data\06\usr_wf_C1_data (3).csv
+07,40.333330,783.333400,13.825600,362.598458,46.147114,2.000000,2.000000,,C:\Users\pechn\Desktop\data\07\usr_wf_C2_data (3).csv,C:\Users\pechn\Desktop\data\07\usr_wf_C1_data (3).csv
+08,36.333340,933.333400,15.993200,354.853066,51.886465,2.000000,2.000000,,C:\Users\pechn\Desktop\data\08\usr_wf_C2_data (3).csv,C:\Users\pechn\Desktop\data\08\usr_wf_C1_data (3).csv
+09,43.333340,800.000000,16.199600,345.189180,48.594892,2.000000,2.000000,,C:\Users\pechn\Desktop\data\09\usr_wf_C2_data (3).csv,C:\Users\pechn\Desktop\data\09\usr_wf_C1_data (3).csv
+3,50.000000,1266.667000,0.030000,12.053889,0.271840,2.000000,2.000000,,G:\Мой диск\!temp\управляемые СВ\ограничение R подтекания\30х20\3\usr_wf_C2_data (3).csv,G:\Мой диск\!temp\управляемые СВ\ограничение R подтекания\30х20\3\usr_wf_C1_data (3).csv
+4,48.666670,1266.667000,0.030800,12.005133,0.283138,2.000000,2.000000,,G:\Мой диск\!temp\управляемые СВ\ограничение R подтекания\30х20\4\usr_wf_C2_data (3).csv,G:\Мой диск\!temp\управляемые СВ\ограничение R подтекания\30х20\4\usr_wf_C1_data (3).csv
+5,50.333340,1200.000000,0.031200,12.988622,0.325931,2.000000,2.000000,,G:\Мой диск\!temp\управляемые СВ\ограничение R подтекания\30х20\5\usr_wf_C2_data (3).csv,G:\Мой диск\!temp\управляемые СВ\ограничение R подтекания\30х20\5\usr_wf_C1_data (3).csv
+6,47.666670,1183.333000,0.030400,12.985867,0.277579,2.000000,2.000000,,G:\Мой диск\!temp\управляемые СВ\ограничение R подтекания\30х20\6\usr_wf_C2_data (3).csv,G:\Мой диск\!temp\управляемые СВ\ограничение R подтекания\30х20\6\usr_wf_C1_data (3).csv
