@@ -239,85 +239,85 @@ class DatabaseManager:
 class Visualizer:
     """Визуализатор данных."""
     
-@staticmethod
-def plot_oscillogram(
-    time: np.ndarray,
-    voltage: np.ndarray,
-    current: np.ndarray,
-    metrics: Dict[str, float],
-    sample_name: str,
-    threshold: float,
-    save_path: Optional[str] = None
-):
-    """
-    Строит график ТОЛЬКО ТОКА в полном логарифмическом масштабе (symlog по обеим осям).
-    
-    symlog используется вместо log, потому что:
-    - ток может быть отрицательным (шум до триггера)
-    - время начинается с 0 (log(0) = -∞)
-    symlog автоматически переключается на линейный масштаб вблизи нуля.
-    """
-    fig, ax = plt.subplots(figsize=(12, 7))
-    
-    # Находим индекс триггера для сдвига времени
-    above_threshold = current > threshold
-    transitions_up = np.where(np.diff(above_threshold.astype(int)) == 1)[0]
-    if len(transitions_up) > 0:
-        trigger_idx = transitions_up[0]
-    else:
-        trigger_idx = 0
-    
-    # Сдвигаем время: t=0 в точке триггера, переводим в мкс
-    time_us = (time - time[trigger_idx]) * 1e6
-    
-    # Берём только данные в интервале [0, t_end]
-    mask = (time_us >= 0) & (time_us <= metrics['t_end'] * 1e6)
-    time_plot = time_us[mask]
-    current_plot = current[mask]
-    
-    # Строим модуль тока (логарифм отрицательных чисел не определён)
-    ax.plot(time_plot, np.abs(current_plot), 'r-', linewidth=1.2, label='|Ток|')
-    
-    # ПОЛНЫЙ ЛОГАРИФМИЧЕСКИЙ МАСШТАБ (symlog по обеим осям)
-    # linthresh — размер линейной области вокруг нуля
-    ax.set_yscale('symlog', linthresh=0.1)   # ±0.1 А линейно, дальше — логарифм
-    ax.set_xscale('symlog', linthresh=0.1)   # ±0.1 мкс линейно, дальше — логарифм
-    
-    # Вертикальные линии
-    ax.axvline(0, color='gray', linestyle='--', linewidth=1, alpha=0.7, 
-               label='t = 0 (триггер)')
-    ax.axvline(metrics['t_end'] * 1e6, color='g', linestyle='--', linewidth=1.5,
-               label=f't_end = {metrics["t_end"]*1e6:.2f} мкс')
-    
-    # Порог тока
-    ax.axhline(threshold, color='orange', linestyle=':', linewidth=1.5,
-               label=f'Порог = {threshold:.2f} А')
-    
-    ax.set_xlabel('Время (мкс)', fontsize=12)
-    ax.set_ylabel('|Ток| (А)', fontsize=12)
-    ax.set_title(f'Осциллограмма тока образца {sample_name} (log-log масштаб)', fontsize=14)
-    ax.legend(loc='upper right', fontsize=10)
-    ax.grid(True, alpha=0.3, which='both')  # сетка для обоих масштабов
-    
-    # Текстовая информация
-    textstr = (
-        f'I_max = {metrics["I_max"]:.3f} А\n'
-        f't_sh = {metrics["t_sh"]*1e6:.3f} мкс\n'
-        f'W = {metrics["energy"]:.4f} Дж'
-    )
-    props = dict(boxstyle='round', facecolor='wheat', alpha=0.5)
-    ax.text(0.02, 0.98, textstr, transform=ax.transAxes, 
-            fontsize=10, verticalalignment='top', bbox=props)
-    
-    plt.tight_layout()
-    
-    if save_path:
-        plt.savefig(save_path, dpi=150, bbox_inches='tight')
-        logger.info(f"График сохранён: {save_path}")
-    else:
-        plt.show()
-    
-    plt.close()
+    @staticmethod
+    def plot_oscillogram(
+        time: np.ndarray,
+        voltage: np.ndarray,
+        current: np.ndarray,
+        metrics: Dict[str, float],
+        sample_name: str,
+        threshold: float,
+        save_path: Optional[str] = None
+    ):
+        """
+        Строит график ТОЛЬКО ТОКА в полном логарифмическом масштабе (symlog по обеим осям).
+        
+        symlog используется вместо log, потому что:
+        - ток может быть отрицательным (шум до триггера)
+        - время начинается с 0 (log(0) = -∞)
+        symlog автоматически переключается на линейный масштаб вблизи нуля.
+        """
+        fig, ax = plt.subplots(figsize=(12, 7))
+        
+        # Находим индекс триггера для сдвига времени
+        above_threshold = current > threshold
+        transitions_up = np.where(np.diff(above_threshold.astype(int)) == 1)[0]
+        if len(transitions_up) > 0:
+            trigger_idx = transitions_up[0]
+        else:
+            trigger_idx = 0
+        
+        # Сдвигаем время: t=0 в точке триггера, переводим в мкс
+        time_us = (time - time[trigger_idx]) * 1e6
+        
+        # Берём только данные в интервале [0, t_end]
+        mask = (time_us >= 0) & (time_us <= metrics['t_end'] * 1e6)
+        time_plot = time_us[mask]
+        current_plot = current[mask]
+        
+        # Строим модуль тока (логарифм отрицательных чисел не определён)
+        ax.plot(time_plot, np.abs(current_plot), 'r-', linewidth=1.2, label='|Ток|')
+        
+        # ПОЛНЫЙ ЛОГАРИФМИЧЕСКИЙ МАСШТАБ (symlog по обеим осям)
+        # linthresh — размер линейной области вокруг нуля
+        ax.set_yscale('symlog', linthresh=0.1)   # ±0.1 А линейно, дальше — логарифм
+        ax.set_xscale('symlog', linthresh=0.1)   # ±0.1 мкс линейно, дальше — логарифм
+        
+        # Вертикальные линии
+        ax.axvline(0, color='gray', linestyle='--', linewidth=1, alpha=0.7, 
+                label='t = 0 (триггер)')
+        ax.axvline(metrics['t_end'] * 1e6, color='g', linestyle='--', linewidth=1.5,
+                label=f't_end = {metrics["t_end"]*1e6:.2f} мкс')
+        
+        # Порог тока
+        ax.axhline(threshold, color='orange', linestyle=':', linewidth=1.5,
+                label=f'Порог = {threshold:.2f} А')
+        
+        ax.set_xlabel('Время (мкс)', fontsize=12)
+        ax.set_ylabel('|Ток| (А)', fontsize=12)
+        ax.set_title(f'Осциллограмма тока образца {sample_name} (log-log масштаб)', fontsize=14)
+        ax.legend(loc='upper right', fontsize=10)
+        ax.grid(True, alpha=0.3, which='both')  # сетка для обоих масштабов
+        
+        # Текстовая информация
+        textstr = (
+            f'I_max = {metrics["I_max"]:.3f} А\n'
+            f't_sh = {metrics["t_sh"]*1e6:.3f} мкс\n'
+            f'W = {metrics["energy"]:.4f} Дж'
+        )
+        props = dict(boxstyle='round', facecolor='wheat', alpha=0.5)
+        ax.text(0.02, 0.98, textstr, transform=ax.transAxes, 
+                fontsize=10, verticalalignment='top', bbox=props)
+        
+        plt.tight_layout()
+        
+        if save_path:
+            plt.savefig(save_path, dpi=150, bbox_inches='tight')
+            logger.info(f"График сохранён: {save_path}")
+        else:
+            plt.show()
+        
+        plt.close()
     
     @staticmethod
     def plot_dependencies(experiments: List[Dict], save_dir: str = '.'):
