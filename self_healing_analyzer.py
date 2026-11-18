@@ -4,13 +4,12 @@
 Автоматизированная обработка осциллограмм процесса самовосстановления в МПК.
 
 Модульная архитектура:
-- csv_parser.py — парсер CSV файлов (обычный и "склеенный" форматы)
+- csv_parser.py — парсер CSV файлов
 - folder_parser.py — парсер структуры папок
 
 Особенности:
 - Триггер по току: rising edge = t=0, falling edge = конец СВ
 - U_breakdown = максимум напряжения во всём интервале СВ
-- Калибровка каналов (масштаб + смещение)
 - Запись результатов в SQLite (с защитой от дубликатов)
 - Визуализация осциллограмм и зависимостей W(U), W(R_iso)
 """
@@ -42,19 +41,11 @@ logger = logging.getLogger(__name__)
 # ============================================================================
 
 def safe_trapezoid(y, x):
-    """Совместимая функция интегрирования (np.trapezoid для numpy>=2.0, np.trapz для старых)."""
+    """Совместимая функция интегрирования."""
     if hasattr(np, 'trapezoid'):
         return np.trapezoid(y, x)
     else:
         return np.trapz(y, x)
-
-
-def apply_calibration(values: np.ndarray, scale: float, offset: float) -> np.ndarray:
-    """
-    Применяет калибровку канала осциллографа.
-    Формула: value_real = (value_raw - offset) * scale
-    """
-    return (values - offset) * scale
 
 
 # ============================================================================
@@ -78,11 +69,8 @@ class SelfHealingAnalyzer:
         Находит интервал t_sh по пороговому уровню тока.
         
         Логика триггера:
-        - t=0 (триггер): первое пересечение порога снизу вверх (rising edge)
-        - t_end: первое пересечение порога сверху вниз после триггера (falling edge)
-        
-        Returns:
-            (trigger_time, end_time) — абсолютные времена в секундах
+        - t=0 (триггер): первое пересечение порога снизу вверх
+        - t_end: первое пересечение порога сверху вниз после триггера
         """
         if threshold is None:
             threshold = self.current_threshold
@@ -116,17 +104,7 @@ class SelfHealingAnalyzer:
         current: np.ndarray,
         threshold: Optional[float] = None
     ) -> Dict[str, float]:
-        """
-        Рассчитывает все метрики процесса самовосстановления.
-        
-        Returns:
-            Dictionary с метриками:
-            - I_max: максимальный ток в интервале СВ (А)
-            - U_breakdown: максимальное напряжение в интервале СВ (В)
-            - t_sh: длительность процесса СВ (с)
-            - action_integral: интеграл действия тока ∫I²dt (А²·с)
-            - energy: энергия процесса СВ (Дж)
-        """
+        """Рассчитывает все метрики процесса самовосстановления."""
         if threshold is None:
             threshold = self.current_threshold
         
@@ -354,7 +332,6 @@ class Visualizer:
         fig, ax = plt.subplots(figsize=(10, 6))
         ax.scatter(U_values, W_values, c='blue', s=80, alpha=0.8, edgecolors='black', zorder=3)
         
-        # Подписи — номер образца рядом с точкой
         for e in valid_exp:
             ax.annotate(
                 e['sample_name'],
@@ -375,7 +352,7 @@ class Visualizer:
         logger.info(f"График W(U) сохранён: {save_path}")
         plt.close()
         
-        # Зависимость W(R_iso) — только для записей с заполненным R_iso
+        # Зависимость W(R_iso)
         exp_with_riso = [e for e in valid_exp if e.get('isolation_resistance') is not None]
         
         if exp_with_riso:
@@ -419,11 +396,7 @@ def process_experiments(
     current_threshold: float,
     threshold_percent: Optional[float],
     rsq: float,
-    db_path: str,
-    v_scale: float,
-    v_offset: float,
-    i_scale: float,
-    i_offset: float
+    db_path: str
 ):
     """Основная функция обработки экспериментов."""
     os.makedirs(output_dir, exist_ok=True)
@@ -432,7 +405,7 @@ def process_experiments(
     db = DatabaseManager(db_path)
     visualizer = Visualizer()
     
-    # Получаем список экспериментов через модуль folder_parser
+    # Получаем список экспериментов
     experiments = scan_experiments(input_dir)
     
     if not experiments:
@@ -440,21 +413,15 @@ def process_experiments(
         return
     
     logger.info(f"Найдено {len(experiments)} экспериментов для обработки")
-    logger.info(f"Калибровка: V_scale={v_scale}, V_offset={v_offset}, "
-                f"I_scale={i_scale}, I_offset={i_offset}")
     
     for experiment in experiments:
         sample_name = experiment['sample_name']
         logger.info(f"Обработка образца: {sample_name} (папка: {experiment['folder_path']})")
         
         try:
-            # Парсим CSV файлы через CsvParser
-            time_u, voltage_raw = CsvParser.parse(experiment['C1_path'])
-            time_i, current_raw = CsvParser.parse(experiment['C2_path'])
-            
-            # Применяем калибровку
-            voltage = apply_calibration(voltage_raw, v_scale, v_offset)
-            current = apply_calibration(current_raw, i_scale, i_offset)
+            # Парсим CSV файлы
+            time_u, voltage = CsvParser.parse(experiment['C1_path'])
+            time_i, current = CsvParser.parse(experiment['C2_path'])
             
             # Проверяем длину массивов
             if len(time_u) != len(time_i):
@@ -550,17 +517,6 @@ def main():
                            help='Сопротивление квадрата плёнки (Ом/кв)')
     arg_parser.add_argument('--db', type=str, default='self_healing_data.db',
                            help='Путь к базе данных SQLite')
-    
-    # Калибровка каналов
-    arg_parser.add_argument('--v-scale', type=float, default=1.0,
-                           help='Коэффициент масштабирования напряжения')
-    arg_parser.add_argument('--v-offset', type=float, default=0.0,
-                           help='Смещение напряжения')
-    arg_parser.add_argument('--i-scale', type=float, default=1.0,
-                           help='Коэффициент масштабирования тока')
-    arg_parser.add_argument('--i-offset', type=float, default=0.0,
-                           help='Смещение тока')
-    
     arg_parser.add_argument('--clear', action='store_true',
                            help='Очистить базу данных перед запуском')
     
@@ -581,11 +537,7 @@ def main():
         current_threshold=args.threshold,
         threshold_percent=args.threshold_percent,
         rsq=args.rsq,
-        db_path=args.db,
-        v_scale=args.v_scale,
-        v_offset=args.v_offset,
-        i_scale=args.i_scale,
-        i_offset=args.i_offset
+        db_path=args.db
     )
 
 

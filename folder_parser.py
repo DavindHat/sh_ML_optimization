@@ -36,24 +36,12 @@ def _natural_sort_key(name: str):
 def scan_experiments(data_root: str) -> List[Dict]:
     """
     Сканирует корневую папку data_root и находит все эксперименты.
-    Каждый эксперимент — это подпапка с файлами C1 и C2 (только CSV).
     
     Args:
         data_root: путь к корневой папке с экспериментами
         
     Returns:
-        Список словарей с информацией об экспериментах:
-        [
-            {
-                'sample_name': '01',
-                'folder_path': 'data_root/01',
-                'C1_path': 'data_root/01/usr_wf_C1_data.csv',
-                'C2_path': 'data_root/01/usr_wf_C2_data.csv',
-                'scan_path': None,
-                'isolation_resistance': None
-            },
-            ...
-        ]
+        Список словарей с информацией об экспериментах
     """
     root = Path(data_root)
     
@@ -72,7 +60,7 @@ def scan_experiments(data_root: str) -> List[Dict]:
     )
     
     for folder in subdirs:
-        # Ищем только CSV файлы с C1 и C2 в имени
+        # Ищем CSV файлы с C1 и C2 в имени
         c1_files = sorted(
             [f for f in folder.glob('*C1*.csv')],
             key=lambda p: p.name
@@ -93,11 +81,9 @@ def scan_experiments(data_root: str) -> List[Dict]:
             continue
         
         if len(c1_files) > 1:
-            logger.warning(f"Папка {folder.name}: найдено {len(c1_files)} файлов C1, "
-                          f"используется первый: {c1_files[0].name}")
+            logger.warning(f"Папка {folder.name}: найдено {len(c1_files)} файлов C1, используется первый")
         if len(c2_files) > 1:
-            logger.warning(f"Папка {folder.name}: найдено {len(c2_files)} файлов C2, "
-                          f"используется первый: {c2_files[0].name}")
+            logger.warning(f"Папка {folder.name}: найдено {len(c2_files)} файлов C2, используется первый")
         
         c1_path = c1_files[0]
         c2_path = c2_files[0]
