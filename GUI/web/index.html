@@ -1,0 +1,159 @@
+﻿<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>МПК · СВ — рабочая станция</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div class="bg-aurora" aria-hidden="true"></div>
+<div class="bg-grain" aria-hidden="true"></div>
+<header class="cmdbar">
+  <button class="rail-toggle" id="railToggle" title="Панель управления">☰</button>
+  <div class="mark" aria-hidden="true">
+    <svg viewBox="0 0 40 40" width="38" height="38">
+      <rect x="5" y="7" width="4" height="24" rx="2" fill="#4CC9F0"/>
+      <rect x="31" y="7" width="4" height="24" rx="2" fill="#4CC9F0"/>
+      <rect x="5" y="33" width="30" height="2.6" rx="1.3" fill="#8B5CF6"/>
+      <path id="sparkPath" d="M11 19l6-7 2 9 5-8 5 6" fill="none" stroke="#FFB454" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+  </div>
+  <div class="titles"><h1>Самовосстановление МПК</h1><p>осциллограммы → метрики → база данных · ядро проекта без изменений</p></div>
+  <span class="pill" id="statusPill"><i class="dot"></i><span>готово</span></span>
+  <span class="chip warn" id="demoChip" hidden>ДЕМО-НАБОР</span>
+  <div class="grow"></div>
+  <button class="icon-btn" id="soundBtn" title="Звук событий">🔊<span>звук</span></button>
+  <button class="btn ghost" id="demoBtn" title="Пересоздать синтетический набор">⚗ Демо</button>
+  <button class="btn stop" id="stopBtn" disabled>■ Стоп</button>
+  <button class="btn run" id="runBtn">▶ Запустить обработку</button>
+</header>
+<main class="shell">
+  <aside class="rail" id="rail">
+    <section class="card" style="--d:1">
+      <h2>Данные</h2>
+      <label class="lbl">Входная папка <span class="chip muted" id="scanChip">—</span></label>
+      <div class="pathrow"><input id="inputPath" readonly><button class="btn ghost sm" id="inputBrowse">Обзор</button></div>
+      <label class="lbl">Папка результатов</label>
+      <div class="pathrow"><input id="resultsPath" readonly><button class="btn ghost sm" id="resultsBrowse">Обзор</button><button class="btn ghost sm" id="revealBtn" title="Открыть в проводнике">↗</button></div>
+      <p class="hint">Подпапки образцов с <code>*C1*.csv</code> (U) и <code>*C2*.csv</code> (I).</p>
+    </section>
+    <section class="card" style="--d:2">
+      <h2>Параметры СВ</h2>
+      <div class="seg"><button id="modeAbs" class="on">Абсолютный, А</button><button id="modePct">% от I_max</button></div>
+      <div class="tool"><label>Порог тока<b id="thrVal">2.000 А</b></label>
+        <div class="dual"><input type="range" id="thrRange" min="0.05" max="20" step="0.05" value="2"><input type="number" id="thrNum" min="0.001" step="0.1" value="2"></div></div>
+      <div class="tool"><label>Порог, % от I_max<b id="pctVal">10.0 %</b></label>
+        <div class="dual"><input type="range" id="pctRange" min="0.5" max="100" step="0.5" value="10"><input type="number" id="pctNum" min="0.1" max="100" step="0.5" value="10"></div>
+        <span class="hint" id="pctHint">≈ — А</span></div>
+      <div class="tool"><label>Rsq · сопротивление квадрата<b id="rsqVal">2.000 Ом/кв</b></label>
+        <div class="dual"><input type="range" id="rsqRange" min="0" max="30" step="0.05" value="2"><input type="number" id="rsqNum" min="0" step="0.1" value="2"></div></div>
+      <p class="formula">W = ∫u·i·dt − 4·Rsq·∫i²·dt</p>
+      <button class="btn ghost wide sm" id="resetParams">Сброс параметров</button>
+    </section>
+    <section class="card" style="--d:3">
+      <h2>Запуск</h2>
+      <label class="check"><input type="checkbox" id="optPng" checked><i></i>Сохранять PNG</label>
+      <label class="check"><input type="checkbox" id="optFollow" checked><i></i>Следовать за обработкой</label>
+      <label class="check"><input type="checkbox" id="optClear"><i></i>Очистить БД перед запуском</label>
+      <div class="progress"><div class="fill" id="progressFill"></div><span id="progressPct">0%</span></div>
+      <p class="hint" id="progressText">готово к запуску · Ctrl+R</p>
+      <div class="stats"><span class="chip info" id="statTotal">найдено 0</span><span class="chip ok" id="statOk">ок 0</span><span class="chip bad" id="statErr">ошибок 0</span></div>
+    </section>
+    <section class="card growcard" style="--d:4">
+      <h2>Образцы</h2>
+      <div class="samplelist" id="sampleList"></div>
+    </section>
+  </aside>
+  <section class="stage">
+    <nav class="tabs">
+      <button class="tab on" data-view="scope">Осциллограф</button>
+      <button class="tab" data-view="table">Таблица результатов</button>
+      <button class="tab" data-view="deps">Зависимости W(U) · W(R_iso)</button>
+      <button class="tab" data-view="log">Журнал</button>
+    </nav>
+    <div class="views">
+      <section class="view on" id="view-scope">
+        <div class="strip" id="sampleStrip"></div>
+        <div class="hud">
+          <b id="hudSample">образец не выбран</b>
+          <span class="chip amber" id="hudI">I —</span><span class="chip blue" id="hudU">U —</span>
+          <span class="chip lime" id="hudT">t —</span><span class="chip violet" id="hudW">W —</span>
+          <span class="chip warn" id="dirtyChip" hidden>≠ БД</span>
+          <button class="btn ghost sm" id="applyBtn" disabled>Записать порог в БД</button>
+          <div class="grow"></div><span class="readout" id="scopeReadout">t = — · |I| = —</span>
+        </div>
+        <div class="scopewrap" id="scopeWrap"><canvas id="scopeCanvas"></canvas>
+          <div class="scope-empty" id="scopeEmpty">Выберите образец слева или запустите обработку</div></div>
+        <div class="ledgerwrap"><div class="ledger-title">Энергетический баланс СВ · накопленные интегралы, мДж</div><canvas id="ledgerCanvas"></canvas></div>
+        <div class="controls">
+          <div class="ctl"><label>Свечение<b id="glowVal">60%</b></label><input type="range" id="glowRange" min="0" max="100" value="60"></div>
+          <div class="ctl"><label>Толщина<b id="lwVal">1.6</b></label><input type="range" id="lwRange" min="0.6" max="4" step="0.1" value="1.6"></div>
+          <div class="ctl"><label>Linthresh<b id="linVal">0.10</b></label><input type="range" id="linRange" min="0.01" max="2" step="0.01" value="0.1"></div>
+          <div class="ctl"><label>Точек отображения</label><select id="qualitySel"><option value="2000">2 000 · быстро</option><option value="4000" selected>4 000 · баланс</option><option value="8000">8 000 · детально</option><option value="16000">16 000 · максимум</option></select></div>
+          <div class="ctl"><label>Палитра луча</label><select id="paletteSel"><option value="amber">янтарь · фосфор</option><option value="cyan">циан</option><option value="lime">лайм</option><option value="magenta">маджента</option></select></div>
+          <div class="ctl toggles">
+            <label class="check sm"><input type="checkbox" id="tglGrid" checked><i></i>Сетка</label>
+            <label class="check sm"><input type="checkbox" id="tglGrat" checked><i></i>Графикула</label>
+            <label class="check sm"><input type="checkbox" id="tglU"><i></i>Ось U</label>
+            <label class="check sm"><input type="checkbox" id="tglLogX" checked><i></i>log X</label>
+            <label class="check sm"><input type="checkbox" id="tglLogY" checked><i></i>log Y</label>
+            <label class="check sm"><input type="checkbox" id="tglPersist"><i></i>Послесвечение</label>
+          </div>
+          <div class="ctl buttons"><button class="btn ghost sm" id="resetView">Сброс вида</button><button class="btn ghost sm" id="pngBtn">PNG</button></div>
+        </div>
+        <p class="hint center">колесо — зум · перетаскивание — панорама · тяните малиновую линию порога · двойной клик — сброс</p>
+      </section>
+      <section class="view" id="view-table">
+        <div class="toolbar">
+          <input id="searchInput" placeholder="Поиск образца…  Ctrl+F">
+          <div class="chips" id="filterChips"><button class="on" data-f="all">Все</button><button data-f="riso">С R_iso</button><button data-f="noriso">Без R_iso</button><button data-f="neg">W ≤ 0</button></div>
+          <select id="viewSel" title="Сохранённые виды"><option value="">Сохранённые виды…</option></select>
+          <button class="btn ghost sm" id="saveViewBtn">Сохранить вид</button>
+          <div class="grow"></div>
+          <button class="btn ghost sm" id="refreshBtn" title="Перечитать БД">⟳</button>
+          <button class="btn ghost sm" id="csvBtn">CSV</button>
+          <button class="btn ghost sm" id="xlsxBtn">Excel</button>
+        </div>
+        <div class="viewsave" id="viewSavePop" hidden><input id="viewNameInput" placeholder="Название вида"><button class="btn sm" id="viewSaveConfirm">Сохранить</button><button class="btn ghost sm" id="viewSaveCancel">Отмена</button></div>
+        <div class="bulkbar" id="bulkBar" hidden><b id="bulkCount">0 выбрано</b><button class="btn danger sm" id="bulkDelete">Удалить</button><button class="btn ghost sm" id="bulkClear">Снять выделение</button><span class="hint">удаление можно отменить · Ctrl+Z</span></div>
+        <div class="tablewrap"><table><thead id="tableHead"></thead><tbody id="tableBody"></tbody></table></div>
+        <div class="tablefoot"><span id="tableFoot">0 записей</span><span class="warnnote" id="demoNote" hidden>демонстрационные данные · синтетические осциллограммы</span></div>
+      </section>
+      <section class="view" id="view-deps">
+        <div class="depgrid">
+          <div class="chartcard"><header><b>W(U_breakdown)</b><span class="hint" id="wuMeta"></span><div class="grow"></div><button class="btn ghost sm" data-svg="wu">SVG</button><button class="btn ghost sm" data-png="wu">PNG</button></header><div class="chart" id="wuChart"></div></div>
+          <div class="chartcard"><header><b>W(R_iso)</b><span class="hint">логарифмическая ось R</span><div class="grow"></div><button class="btn ghost sm" data-svg="wr">SVG</button><button class="btn ghost sm" data-png="wr">PNG</button></header><div class="chart" id="wrChart"></div></div>
+        </div>
+        <div class="chartcard"><header><b>Энергия по образцам</b><span class="hint">клик по столбцу открывает осциллограмму</span></header><div class="chart bars" id="barsChart"></div></div>
+      </section>
+      <section class="view" id="view-log">
+        <div class="toolbar">
+          <div class="chips" id="logFilters"><button class="on" data-l="all">Все</button><button data-l="INFO">Инфо</button><button data-l="WARNING">Предупреждения</button><button data-l="ERROR">Ошибки</button></div>
+          <div class="grow"></div>
+          <label class="check sm"><input type="checkbox" id="logAuto" checked><i></i>Автопрокрутка</label>
+          <button class="btn ghost sm" id="logCopy">Копировать</button><button class="btn ghost sm" id="logClear">Очистить</button>
+        </div>
+        <div class="logstream" id="logStream"></div>
+      </section>
+    </div>
+  </section>
+</main>
+<footer class="statusbar">
+  <span id="dbChip">БД: —</span><span class="sep"></span><span id="countChip">0 записей</span>
+  <div class="grow"></div><span id="elapsedChip"></span><span class="sep"></span>
+  <span id="connChip" class="conn"><i></i>соединение…</span><span class="sep"></span><span id="verChip"></span>
+</footer>
+<aside class="drawer" id="drawer" hidden><header><b id="drawerTitle">Образец</b><button class="icon-btn" id="drawerClose">✕</button></header><div id="drawerBody"></div></aside>
+<div class="scrim" id="scrim" hidden></div>
+<div class="modal" id="fsModal" hidden>
+  <header><b id="fsTitle">Выбор папки</b><button class="icon-btn" id="fsCancel">✕</button></header>
+  <div class="fsbar"><button class="btn ghost sm" id="fsUp">↑ Вверх</button><input id="fsPath" placeholder="Путь к папке"><button class="btn ghost sm" id="fsGo">Перейти</button></div>
+  <div class="fsroots" id="fsRoots"></div>
+  <div class="fslist" id="fsList"></div>
+  <footer><span class="hint" id="fsInfo"></span><div class="grow"></div><button class="btn ghost" id="fsNative">Системный диалог</button><button class="btn run sm" id="fsChoose">Выбрать эту папку</button></footer>
+</div>
+<div class="toasts" id="toasts"></div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
