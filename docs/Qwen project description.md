@@ -1,0 +1,5 @@
+This project is designed to write an automated program (machine learning) that will automate the process of obtaining experimental data from the self-healing process in the IPC. 
+
+The experimental data are: oscillograms of the current and voltage of the self-healing process (in the form of csv files for current and voltage, the file in the name of which is C1 for voltage, C2 for current), data on the final insulation resistance of the experimental sample and scans of the experimental samples. All examples of experimental data are attached.
+
+The first task will be to create a python script that will collect into a database all the oscillograms that I will send to it and calculate from them: maximum current, breakdown voltage, duration CB tsh (defined as the time difference when the current signal level exceeds a certain level specified by the user and the moment in time when the current becomes less than this level), the integral of the current action and the energy of the CB process (integral (current *voltage) over dt ranging from 0, to tsh - 4*Rsq*integral of the current action.
