@@ -13,3 +13,5 @@ SH_automatization/
     ├── 01_oscillogram.png
     ├── energy_vs_voltage.png
     └── energy_vs_resistance.png
+
+    python self_healing_analyzer.py --gui
