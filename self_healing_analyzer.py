@@ -219,7 +219,7 @@ class DatabaseManager:
             CREATE TABLE IF NOT EXISTS experiments (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
-                sample_name TEXT NOT NULL,
+                sample_name TEXT NOT NULL UNIQUE,
                 path_I TEXT,
                 path_U TEXT,
                 I_max REAL,
@@ -242,7 +242,7 @@ class DatabaseManager:
         cursor = conn.cursor()
         
         cursor.execute('''
-            INSERT INTO experiments (
+            INSERT OR REPLACE INTO experiments (
                 sample_name, path_I, path_U, I_max, U_breakdown, t_sh,
                 action_integral, energy, Rsq, threshold_I, isolation_resistance
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -373,10 +373,19 @@ class Visualizer:
         W_values = [e['energy'] for e in valid_exp]
         
         fig, ax = plt.subplots(figsize=(10, 6))
-        ax.scatter(U_values, W_values, c='blue', s=50, alpha=0.7, edgecolors='black')
-        ax.set_xlabel('Напряжение пробоя (В)', fontsize=12)
-        ax.set_ylabel('Энергия СВ (Дж)', fontsize=12)
-        ax.set_title('Зависимость энергии самовосстановления от напряжения пробоя', fontsize=14)
+        ax.scatter(U_values, W_values, c='red', s=50, alpha=0.7, zorder=3)
+        for e in valid_exp:
+            ax.annotate(
+            e['sample_name'],
+            (e['U_breakdown'], e['energy']),
+            textcoords="offset points",
+            xytext=(8, 5),
+            fontsize=9,
+            color='black'
+        )
+        ax.set_xlabel('Напряжение пробоя (В)', fontsize=8)
+        ax.set_ylabel('Энергия СВ (Дж)', fontsize=8)
+        ax.set_title('Зависимость энергии самовосстановления от напряжения пробоя', fontsize=10)
         ax.grid(True, alpha=0.3)
         
         save_path = os.path.join(save_dir, 'energy_vs_voltage.png')
