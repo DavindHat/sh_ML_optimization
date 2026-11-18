@@ -3,27 +3,31 @@
 """
 Автоматизированная обработка осциллограмм процесса самовосстановления в МПК.
 
+Модульная архитектура:
+- csv_parser.py — парсер CSV файлов (обычный и "склеенный" форматы)
+- folder_parser.py — парсер структуры папок
+
 Особенности:
-- Парсинг "склеенных" CSV-файлов осциллографа
-- Сортировка данных по времени
-- Триггер по току (rising edge = t=0, falling edge = конец СВ)
+- Триггер по току: rising edge = t=0, falling edge = конец СВ
 - U_breakdown = максимум напряжения во всём интервале СВ
 - Калибровка каналов (масштаб + смещение)
-- Запись результатов в SQLite
-- Визуализация осциллограмм и зависимостей
+- Запись результатов в SQLite (с защитой от дубликатов)
+- Визуализация осциллограмм и зависимостей W(U), W(R_iso)
 """
 
 import os
-import re
 import sqlite3
 import argparse
 import logging
 import traceback
-from pathlib import Path
-from typing import Tuple, Optional, Dict, List
+from typing import Optional, Dict, List
 
 import numpy as np
 import matplotlib.pyplot as plt
+
+# Импорт модулей парсинга
+from csv_parser import CsvParser
+from folder_parser import scan_experiments
 
 # Настройка логирования
 logging.basicConfig(
@@ -33,6 +37,10 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+# ============================================================================
+# УТИЛИТЫ
+# ============================================================================
+
 def safe_trapezoid(y, x):
     """Совместимая функция интегрирования (np.trapezoid для numpy>=2.0, np.trapz для старых)."""
     if hasattr(np, 'trapezoid'):
@@ -41,56 +49,22 @@ def safe_trapezoid(y, x):
         return np.trapz(y, x)
 
 
-class OscilloscopeParser:
-    """Парсер CSV-файлов осциллографа со "склеенным" форматом данных."""
-    
-    @staticmethod
-    def parse_csv(filepath: str) -> Tuple[np.ndarray, np.ndarray]:
-        """
-        Парсит CSV-файл с осциллограммой.
-        Извлекает числа в научной нотации, сортирует по времени.
-        
-        Returns:
-            (time_array, values_array) — отсортированные по времени
-        """
-        with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
-            content = f.read()
-        
-        # Regex для извлечения чисел в научной нотации: ±X.XXXXXXXXXXE±XX
-        pattern = r'[+-]?\d+\.\d+E[+-]\d+'
-        matches = re.findall(pattern, content)
-        
-        if len(matches) == 0:
-            raise ValueError(f"Не найдено числовых данных в файле {filepath}")
-        
-        if len(matches) % 2 != 0:
-            logger.warning(f"Нечётное количество значений в {filepath}, последний элемент пропущен")
-            matches = matches[:-1]
-        
-        # Преобразуем в numpy массивы
-        data = np.array([float(m) for m in matches])
-        
-        # Разделяем на время (чётные индексы) и значения (нечётные)
-        time = data[0::2]
-        values = data[1::2]
-        
-        # Сортируем по времени (данные в файле могут идти не по порядку!)
-        sort_idx = np.argsort(time)
-        time = time[sort_idx]
-        values = values[sort_idx]
-        
-        return time, values
+def apply_calibration(values: np.ndarray, scale: float, offset: float) -> np.ndarray:
+    """
+    Применяет калибровку канала осциллографа.
+    Формула: value_real = (value_raw - offset) * scale
+    """
+    return (values - offset) * scale
 
+
+# ============================================================================
+# АНАЛИЗАТОР
+# ============================================================================
 
 class SelfHealingAnalyzer:
     """Анализатор процесса самовосстановления."""
     
     def __init__(self, current_threshold: float = 2.0, rsq: float = 2.0):
-        """
-        Args:
-            current_threshold: порог тока для определения t_sh (А)
-            rsq: сопротивление квадрата плёнки (Ом/кв)
-        """
         self.current_threshold = current_threshold
         self.rsq = rsq
     
@@ -99,7 +73,7 @@ class SelfHealingAnalyzer:
         time: np.ndarray, 
         current: np.ndarray,
         threshold: Optional[float] = None
-    ) -> Tuple[float, float]:
+    ) -> tuple:
         """
         Находит интервал t_sh по пороговому уровню тока.
         
@@ -127,7 +101,6 @@ class SelfHealingAnalyzer:
         transitions_down = transitions_down[transitions_down > trigger_idx]
         
         if len(transitions_down) == 0:
-            # Если ток не падает ниже порога — берём до конца массива
             end_idx = len(current) - 1
         else:
             end_idx = transitions_down[0]
@@ -204,6 +177,10 @@ class SelfHealingAnalyzer:
         }
 
 
+# ============================================================================
+# БАЗА ДАННЫХ
+# ============================================================================
+
 class DatabaseManager:
     """Менеджер базы данных SQLite."""
     
@@ -238,6 +215,7 @@ class DatabaseManager:
         conn.close()
     
     def insert_experiment(self, data: Dict):
+        """Вставляет или заменяет запись об эксперименте."""
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
         
@@ -267,7 +245,7 @@ class DatabaseManager:
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
         
-        cursor.execute('SELECT * FROM experiments')
+        cursor.execute('SELECT * FROM experiments ORDER BY sample_name')
         columns = [description[0] for description in cursor.description]
         rows = cursor.fetchall()
         
@@ -275,6 +253,10 @@ class DatabaseManager:
         
         return [dict(zip(columns, row)) for row in rows]
 
+
+# ============================================================================
+# ВИЗУАЛИЗАЦИЯ
+# ============================================================================
 
 class Visualizer:
     """Визуализатор данных."""
@@ -289,13 +271,10 @@ class Visualizer:
         threshold: float,
         save_path: Optional[str] = None
     ):
-        """
-        Строит график осциллограммы с отмеченными границами t_sh.
-        Время отображается от 0 (триггер) до t_end.
-        """
+        """Строит график осциллограммы с отмеченными границами t_sh."""
         fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(12, 8), sharex=True)
         
-        # Находим время триггера для сдвига
+        # Находим индекс триггера для сдвига времени
         above_threshold = current > threshold
         transitions_up = np.where(np.diff(above_threshold.astype(int)) == 1)[0]
         if len(transitions_up) > 0:
@@ -373,19 +352,22 @@ class Visualizer:
         W_values = [e['energy'] for e in valid_exp]
         
         fig, ax = plt.subplots(figsize=(10, 6))
-        ax.scatter(U_values, W_values, c='red', s=50, alpha=0.7, zorder=3)
+        ax.scatter(U_values, W_values, c='blue', s=80, alpha=0.8, edgecolors='black', zorder=3)
+        
+        # Подписи — номер образца рядом с точкой
         for e in valid_exp:
             ax.annotate(
-            e['sample_name'],
-            (e['U_breakdown'], e['energy']),
-            textcoords="offset points",
-            xytext=(8, 5),
-            fontsize=9,
-            color='black'
-        )
-        ax.set_xlabel('Напряжение пробоя (В)', fontsize=8)
-        ax.set_ylabel('Энергия СВ (Дж)', fontsize=8)
-        ax.set_title('Зависимость энергии самовосстановления от напряжения пробоя', fontsize=10)
+                e['sample_name'],
+                (e['U_breakdown'], e['energy']),
+                textcoords="offset points",
+                xytext=(8, 5),
+                fontsize=9,
+                color='darkred'
+            )
+        
+        ax.set_xlabel('Напряжение пробоя (В)', fontsize=12)
+        ax.set_ylabel('Энергия СВ (Дж)', fontsize=12)
+        ax.set_title('Зависимость энергии самовосстановления от напряжения пробоя', fontsize=14)
         ax.grid(True, alpha=0.3)
         
         save_path = os.path.join(save_dir, 'energy_vs_voltage.png')
@@ -401,7 +383,18 @@ class Visualizer:
             W_riso_values = [e['energy'] for e in exp_with_riso]
             
             fig, ax = plt.subplots(figsize=(10, 6))
-            ax.scatter(R_values, W_riso_values, c='green', s=50, alpha=0.7, edgecolors='black')
+            ax.scatter(R_values, W_riso_values, c='green', s=80, alpha=0.8, edgecolors='black', zorder=3)
+            
+            for e in exp_with_riso:
+                ax.annotate(
+                    e['sample_name'],
+                    (e['isolation_resistance'], e['energy']),
+                    textcoords="offset points",
+                    xytext=(8, 5),
+                    fontsize=9,
+                    color='darkred'
+                )
+            
             ax.set_xlabel('Сопротивление изоляции (Ом)', fontsize=12)
             ax.set_ylabel('Энергия СВ (Дж)', fontsize=12)
             ax.set_title('Зависимость энергии самовосстановления от сопротивления изоляции', fontsize=14)
@@ -416,46 +409,9 @@ class Visualizer:
             logger.info("Нет данных с заполненным сопротивлением изоляции для построения графика W(R_iso)")
 
 
-def find_file_pairs(input_dir: str) -> Dict[str, Dict[str, str]]:
-    """
-    Находит пары файлов C1 и C2 по префиксу (номеру образца).
-    Формат имён: {prefix}_C1_data.csv и {prefix}_C2_data.csv
-    """
-    input_path = Path(input_dir)
-    pairs = {}
-    
-    c1_files = list(input_path.glob('*_C1_data.csv'))
-    c2_files = list(input_path.glob('*_C2_data.csv'))
-    
-    c1_prefixes = {f.stem.replace('_C1_data', ''): str(f) for f in c1_files}
-    c2_prefixes = {f.stem.replace('_C2_data', ''): str(f) for f in c2_files}
-    
-    common_prefixes = set(c1_prefixes.keys()) & set(c2_prefixes.keys())
-    
-    for prefix in common_prefixes:
-        pairs[prefix] = {
-            'C1': c1_prefixes[prefix],
-            'C2': c2_prefixes[prefix]
-        }
-    
-    only_c1 = set(c1_prefixes.keys()) - common_prefixes
-    only_c2 = set(c2_prefixes.keys()) - common_prefixes
-    
-    if only_c1:
-        logger.warning(f"Найдены файлы только с C1 (нет пары C2): {only_c1}")
-    if only_c2:
-        logger.warning(f"Найдены файлы только с C2 (нет пары C1): {only_c2}")
-    
-    return pairs
-
-
-def apply_calibration(values: np.ndarray, scale: float, offset: float) -> np.ndarray:
-    """
-    Применяет калибровку канала осциллографа.
-    Формула: value_real = (value_raw - offset) * scale
-    """
-    return (values - offset) * scale
-
+# ============================================================================
+# ОСНОВНАЯ ОБРАБОТКА
+# ============================================================================
 
 def process_experiments(
     input_dir: str,
@@ -472,28 +428,29 @@ def process_experiments(
     """Основная функция обработки экспериментов."""
     os.makedirs(output_dir, exist_ok=True)
     
-    parser = OscilloscopeParser()
     analyzer = SelfHealingAnalyzer(current_threshold=current_threshold, rsq=rsq)
     db = DatabaseManager(db_path)
     visualizer = Visualizer()
     
-    file_pairs = find_file_pairs(input_dir)
+    # Получаем список экспериментов через модуль folder_parser
+    experiments = scan_experiments(input_dir)
     
-    if not file_pairs:
-        logger.error("Не найдено ни одной пары файлов C1/C2")
+    if not experiments:
+        logger.error("Не найдено ни одного эксперимента для обработки")
         return
     
-    logger.info(f"Найдено {len(file_pairs)} пар файлов для обработки")
+    logger.info(f"Найдено {len(experiments)} экспериментов для обработки")
     logger.info(f"Калибровка: V_scale={v_scale}, V_offset={v_offset}, "
                 f"I_scale={i_scale}, I_offset={i_offset}")
     
-    for sample_name, paths in sorted(file_pairs.items()):
-        logger.info(f"Обработка образца: {sample_name}")
+    for experiment in experiments:
+        sample_name = experiment['sample_name']
+        logger.info(f"Обработка образца: {sample_name} (папка: {experiment['folder_path']})")
         
         try:
-            # Парсим файлы
-            time_u, voltage_raw = parser.parse_csv(paths['C1'])
-            time_i, current_raw = parser.parse_csv(paths['C2'])
+            # Парсим CSV файлы через CsvParser
+            time_u, voltage_raw = CsvParser.parse(experiment['C1_path'])
+            time_i, current_raw = CsvParser.parse(experiment['C2_path'])
             
             # Применяем калибровку
             voltage = apply_calibration(voltage_raw, v_scale, v_offset)
@@ -530,15 +487,16 @@ def process_experiments(
             # Данные для БД
             db_data = {
                 'sample_name': sample_name,
-                'path_I': paths['C2'],
-                'path_U': paths['C1'],
+                'path_I': experiment['C2_path'],
+                'path_U': experiment['C1_path'],
                 'I_max': metrics['I_max'],
                 'U_breakdown': metrics['U_breakdown'],
                 't_sh': metrics['t_sh'],
                 'action_integral': metrics['action_integral'],
                 'energy': metrics['energy'],
                 'Rsq': rsq,
-                'threshold_I': threshold
+                'threshold_I': threshold,
+                'isolation_resistance': experiment.get('isolation_resistance')
             }
             
             db.insert_experiment(db_data)
@@ -571,19 +529,23 @@ def process_experiments(
     logger.info(f"База данных: {db_path}")
 
 
+# ============================================================================
+# ТОЧКА ВХОДА
+# ============================================================================
+
 def main():
     arg_parser = argparse.ArgumentParser(
         description='Обработка осциллограмм процесса самовосстановления в МПК'
     )
     
     arg_parser.add_argument('--input', '-i', type=str, required=True,
-                           help='Директория с входными CSV-файлами')
+                           help='Директория с папками экспериментов')
     arg_parser.add_argument('--output', '-o', type=str, default='./output',
                            help='Директория для сохранения результатов')
     arg_parser.add_argument('--threshold', '-t', type=float, default=2.0,
                            help='Абсолютный порог тока (А)')
     arg_parser.add_argument('--threshold-percent', '-tp', type=float, default=None,
-                           help='Порог тока в %% от максимума')
+                           help='Порог тока в %% от максимума (переопределяет --threshold)')
     arg_parser.add_argument('--rsq', type=float, default=2.0,
                            help='Сопротивление квадрата плёнки (Ом/кв)')
     arg_parser.add_argument('--db', type=str, default='self_healing_data.db',
@@ -599,11 +561,19 @@ def main():
     arg_parser.add_argument('--i-offset', type=float, default=0.0,
                            help='Смещение тока')
     
+    arg_parser.add_argument('--clear', action='store_true',
+                           help='Очистить базу данных перед запуском')
+    
     args = arg_parser.parse_args()
     
     if not os.path.isdir(args.input):
         logger.error(f"Входная директория не существует: {args.input}")
         return
+    
+    # Очистка БД если запрошено
+    if args.clear and os.path.exists(args.db):
+        os.remove(args.db)
+        logger.info(f"База данных удалена: {args.db}")
     
     process_experiments(
         input_dir=args.input,
