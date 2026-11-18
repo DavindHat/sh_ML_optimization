@@ -500,15 +500,36 @@ def process_experiments(
 # ТОЧКА ВХОДА
 # ============================================================================
 
+def choose_folder_gui() -> Optional[str]:
+    """Открывает диалог выбора папки через tkinter."""
+    try:
+        from tkinter import Tk, filedialog
+        root = Tk()
+        root.withdraw()  # Скрываем главное окно
+        root.attributes('-topmost', True)  # Поверх всех окон
+        
+        folder = filedialog.askdirectory(
+            title='Выберите папку с экспериментами',
+            initialdir=os.path.expanduser('~')
+        )
+        
+        root.destroy()
+        return folder if folder else None
+    except ImportError:
+        logger.error("tkinter не установлен. Используйте аргумент --input")
+        return None
+
 def main():
     arg_parser = argparse.ArgumentParser(
         description='Обработка осциллограмм процесса самовосстановления в МПК'
     )
     
-    arg_parser.add_argument('--input', '-i', type=str, required=True,
-                           help='Директория с папками экспериментов')
+    arg_parser.add_argument('--input', '-i', type=str, default=None,
+                           help='Абсолютный или относительный путь к папке с экспериментами. '
+                                'Пример: "C:\\Users\\pechn\\Desktop\\data" или "./data". '
+                                'Если не указан — откроется диалог выбора папки.')
     arg_parser.add_argument('--output', '-o', type=str, default='./output',
-                           help='Директория для сохранения результатов')
+                           help='Директория для сохранения результатов (по умолчанию: ./output)')
     arg_parser.add_argument('--threshold', '-t', type=float, default=2.0,
                            help='Абсолютный порог тока (А)')
     arg_parser.add_argument('--threshold-percent', '-tp', type=float, default=None,
@@ -519,20 +540,78 @@ def main():
                            help='Путь к базе данных SQLite')
     arg_parser.add_argument('--clear', action='store_true',
                            help='Очистить базу данных перед запуском')
+    arg_parser.add_argument('--gui', action='store_true',
+                           help='Открыть диалог выбора папки (если --input не указан)')
     
     args = arg_parser.parse_args()
     
-    if not os.path.isdir(args.input):
-        logger.error(f"Входная директория не существует: {args.input}")
+    # Определяем входную папку
+    input_dir = args.input
+    
+    if input_dir is None:
+        if args.gui:
+            input_dir = choose_folder_gui()
+            if input_dir is None:
+                logger.error("Папка не выбрана. Завершение работы.")
+                return
+            logger.info(f"Выбрана папка: {input_dir}")
+        else:
+            # Интерактивный запрос пути
+            print("\n" + "="*70)
+            print("Путь к папке не указан. Введите путь вручную или нажмите Enter")
+            print("для открытия диалога выбора папки.")
+            print("="*70)
+            print("Примеры путей:")
+            print("  Windows: C:\\Users\\pechn\\Desktop\\data")
+            print("  Windows: D:\\Experiments\\2026\\sample_set")
+            print("  Linux:   /home/user/data")
+            print("  Относительный: ./data  или  ../experiments")
+            print("="*70)
+            
+            input_dir = input("\nВведите путь к папке: ").strip().strip('"').strip("'")
+            
+            if not input_dir:
+                input_dir = choose_folder_gui()
+                if input_dir is None:
+                    logger.error("Папка не выбрана. Завершение работы.")
+                    return
+            logger.info(f"Введена папка: {input_dir}")
+    
+    # Нормализуем путь (преобразуем в абсолютный, убираем лишние слеши)
+    input_dir = os.path.normpath(input_dir)
+    
+    if not os.path.isdir(input_dir):
+        logger.error(f"Входная директория не существует: {input_dir}")
+        logger.error(f"Текущая рабочая папка: {os.getcwd()}")
+        logger.error("Проверьте путь и попробуйте снова.")
         return
+    
+    # Нормализуем путь к БД (чтобы она создавалась в текущей папке)
+    if not os.path.isabs(args.db):
+        args.db = os.path.join(os.getcwd(), args.db)
+    
+    # Нормализуем путь к output
+    if not os.path.isabs(args.output):
+        args.output = os.path.join(os.getcwd(), args.output)
     
     # Очистка БД если запрошено
     if args.clear and os.path.exists(args.db):
         os.remove(args.db)
         logger.info(f"База данных удалена: {args.db}")
     
+    # Выводим сводку параметров
+    print("\n" + "="*70)
+    print("ПАРАМЕТРЫ ЗАПУСКА")
+    print("="*70)
+    print(f"  Входная папка:    {input_dir}")
+    print(f"  Папка результатов: {args.output}")
+    print(f"  База данных:      {args.db}")
+    print(f"  Порог тока:       {args.threshold} А")
+    print(f"  Rsq:              {args.rsq} Ом/кв")
+    print("="*70 + "\n")
+    
     process_experiments(
-        input_dir=args.input,
+        input_dir=input_dir,
         output_dir=args.output,
         current_threshold=args.threshold,
         threshold_percent=args.threshold_percent,
