@@ -1,9 +1,9 @@
 {
-  "input_dir": "/app/gui_demo/data",
+  "input_dir": "/data",
   "results_dir": "/app/gui_demo/results",
   "params": {
     "mode": "abs",
-    "threshold": 2,
+    "threshold": 0.5,
     "percent": 10,
     "rsq": 2
   },
