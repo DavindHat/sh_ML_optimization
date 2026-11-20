@@ -1,6 +1,6 @@
 {
   "input_dir": "/data",
-  "results_dir": "/app/gui_demo/results",
+  "results_dir": "/app/gui_demo/results/graphs",
   "params": {
     "mode": "abs",
     "threshold": 0.5,
