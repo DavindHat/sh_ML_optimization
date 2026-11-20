@@ -385,7 +385,7 @@ def serve(port=8765, open_browser=True, window=False):
     httpd = None
     for p in range(port, port + 25):
         try:
-            httpd = ThreadingHTTPServer(("127.0.0.1", p), Handler); port = p; break
+            httpd = ThreadingHTTPServer(("0.0.0.0", p), Handler); port = p; break
         except OSError: continue
     if httpd is None:
         print("Не удалось занять порт в диапазоне", port, port + 24); return 1
@@ -424,3 +424,4 @@ def main():
     ap.add_argument("--window", action="store_true")
     a = ap.parse_args()
     return serve(a.port, not a.no_browser, a.window)
+

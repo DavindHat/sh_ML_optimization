@@ -1,0 +1,15 @@
+{
+  "input_dir": "/app/gui_demo/data",
+  "results_dir": "/app/gui_demo/results",
+  "params": {
+    "mode": "abs",
+    "threshold": 2,
+    "percent": 10,
+    "rsq": 2
+  },
+  "options": {
+    "png": true,
+    "clear": true,
+    "follow": true
+  }
+}
