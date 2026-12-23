@@ -32,8 +32,27 @@ class CsvParser:
             content = f.read()
         
         # Regex для извлечения чисел в научной нотации
-        pattern = r'[+-]?\d+\.\d+E[+-]\d+'
-        matches = re.findall(pattern, content)
+        pattern = re.compile(r'[+-]?\d+\.\d+E[+-]\d+')
+        matches = []
+        pos = 0
+        while True:
+            m = pattern.search(content, pos)
+            if m is None:
+                break
+            end = m.end()
+            # "Склеенный" формат: жадная экспонента могла поглотить первую цифру
+            # следующего времени (значение-positive + время-positive без разделителя).
+            # Признак — сразу после числа идёт '.' (мантисса следующего времени).
+            # Отдаём последнюю цифру экспоненты, если остаток образует валидное число.
+            if end < len(content) and content[end] == '.':
+                shorter = m.group()[:-1]
+                rest = content[end - 1:]
+                if pattern.fullmatch(shorter) and pattern.match(rest):
+                    matches.append(shorter)
+                    pos = end - 1
+                    continue
+            matches.append(m.group())
+            pos = end
         
         if len(matches) == 0:
             raise ValueError(f"Не найдено числовых данных в файле {filepath}")

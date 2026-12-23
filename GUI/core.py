@@ -40,7 +40,9 @@ def load_state() -> dict:
     if STATE_FILE.exists():
         try:
             saved = json.loads(STATE_FILE.read_text("utf-8"))
-            st.update({k: v for k, v in saved.items() if k in st})
+            # params/options сливаются с defaults ниже, а не заменяются целиком.
+            st.update({k: v for k, v in saved.items()
+                       if k in st and k not in ("params", "options")})
             st["params"].update(saved.get("params", {}))
             st["options"].update(saved.get("options", {}))
         except Exception as e:

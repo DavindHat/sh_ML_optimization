@@ -13,7 +13,7 @@ Automate the processing of experimental data for the self-healing process in met
 
 - **Backend**: Python 3.11, stdlib HTTP server + SSE (Server-Sent Events)
 - **Frontend**: Vanilla JS (ES modules), Canvas 2D + SVG
-- **Project Core**: Imported as a library, **remains unchanged**
+- **Project Core**: Imported as a library — formulas, DB schema and export logic preserved (`csv_parser.py` carries a glued-format parsing fix)
 ┌─────────────────┐     HTTP/SSE      ┌──────────────────┐
 │  Browser        │ ◄──────────────►  │  Python Server   │
 │  (JS + Canvas)  │                   │  (stdlib http)   │
@@ -36,9 +36,9 @@ Automate the processing of experimental data for the self-healing process in met
 |Dependencies|numpy, matplotlib, openpyxl|
 ## 📁 Project Structure
 project_root/
-├── self_healing_analyzer.py   ← Core (unchanged)
-├── csv_parser.py              ← Core (unchanged)
-├── folder_parser.py           ← Core (unchanged)
+├── self_healing_analyzer.py   ← Core
+├── csv_parser.py              ← Core (glued-format fix)
+├── folder_parser.py           ← Core
 ├── run_gui.py                 ← Launcher
 ├── docker-compose.yml
 ├── Dockerfile
@@ -47,18 +47,19 @@ project_root/
 ├── gui_state.json             ← GUI settings
 ├── data/                      ← Input experiments
 ├── results/                   ← DB, PNG, CSV, Excel outputs
-└── gui/
-    ├── __init__.py
-    ├── __main__.py
-    ├── core.py                ← Bridge to core, metrics, decimation
-    ├── server.py              ← HTTP+SSE, JSON-API, background job
-    ├── selftest.py            ← Integration test
-    └── web/
-        ├── index.html
-        ├── app.css            ← COMSOL style (dark theme)
-        ├── app.js             ← State, API, SSE, table logic
-        ├── scope.js           ← Oscillogram renderer (canvas)
-        └── charts.js          ← W(U), W(R_iso), sparklines
+├── gui/
+│   ├── __init__.py
+│   ├── __main__.py
+│   ├── core.py                ← Bridge to core, metrics, decimation
+│   ├── server.py              ← HTTP+SSE, JSON-API, background job
+│   ├── selftest.py            ← Integration test
+│   └── web/
+│       ├── index.html
+│       ├── app.css            ← COMSOL style (dark theme)
+│       ├── app.js             ← State, API, SSE, table logic
+│       ├── scope.js           ← Oscillogram renderer (canvas)
+│       └── charts.js          ← W(U), W(R_iso), sparklines
+└── tests/                     ← Unit + HTTP-API tests (stdlib unittest)
 
 ## ⚙️ How It Works
 ### Data Flow
@@ -120,7 +121,8 @@ python run_gui.py
 
 ## ✅ What Works
 
-- Core project import without changes (formulas, DB schema, export logic).
+- Core project imported as a library (formulas, DB schema, export logic preserved).
+- Glued CSV format parses correctly even when a positive time follows a positive value.
 - Live processing progress via SSE.
 - Draggable threshold on the oscillogram with real-time core metric recalculation.
 - Energy balance visualization (clearly shows why W might be negative).
