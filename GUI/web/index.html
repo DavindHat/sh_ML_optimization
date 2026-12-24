@@ -19,7 +19,7 @@
       <path id="sparkPath" d="M11 19l6-7 2 9 5-8 5 6" fill="none" stroke="#FFB454" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
     </svg>
   </div>
-  <div class="titles"><h1>Самовосстановление МПК</h1><p>осциллограммы → метрики → база данных · ядро проекта без изменений</p></div>
+  <div class="titles"><h1>Самовосстановление МПК</h1><p>осциллограммы → метрики → база данных · ядро проекта импортируется как библиотека</p></div>
   <span class="pill" id="statusPill"><i class="dot"></i><span>готово</span></span>
   <span class="chip warn" id="demoChip" hidden>ДЕМО-НАБОР</span>
   <div class="grow"></div>
@@ -109,6 +109,7 @@
           <input id="searchInput" placeholder="Поиск образца…  Ctrl+F">
           <div class="chips" id="filterChips"><button class="on" data-f="all">Все</button><button data-f="riso">С R_iso</button><button data-f="noriso">Без R_iso</button><button data-f="neg">W ≤ 0</button></div>
           <select id="viewSel" title="Сохранённые виды"><option value="">Сохранённые виды…</option></select>
+          <button class="btn ghost sm" id="deleteViewBtn" title="Удалить выбранный вид">✕</button>
           <button class="btn ghost sm" id="saveViewBtn">Сохранить вид</button>
           <div class="grow"></div>
           <button class="btn ghost sm" id="refreshBtn" title="Перечитать БД">⟳</button>
@@ -152,6 +153,11 @@
   <div class="fsroots" id="fsRoots"></div>
   <div class="fslist" id="fsList"></div>
   <footer><span class="hint" id="fsInfo"></span><div class="grow"></div><button class="btn ghost" id="fsNative">Системный диалог</button><button class="btn run sm" id="fsChoose">Выбрать эту папку</button></footer>
+</div>
+<div class="modal confirm" id="confirmModal" hidden>
+  <header><b id="confirmTitle">Подтверждение</b><button class="icon-btn" id="confirmCancel">✕</button></header>
+  <div class="confirm-body"><p id="confirmText"></p></div>
+  <footer><div class="grow"></div><button class="btn ghost" id="confirmNo">Отмена</button><button class="btn danger" id="confirmYes">Удалить</button></footer>
 </div>
 <div class="toasts" id="toasts"></div>
 <script type="module" src="/app.js"></script>

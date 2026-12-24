@@ -813,6 +813,11 @@ td input { width: 100px; padding: 3px 6px; font: 11px var(--mono); }
 .fsdir.on { background: rgba(74, 144, 226, 0.15); border-color: var(--cyan); color: var(--text); }
 .fsdir .n { margin-left: auto; font-size: 10px; color: var(--lime); }
 
+/* Диалог подтверждения */
+.modal.confirm { width: min(460px, 92vw); height: auto; }
+.confirm-body { padding: 16px 14px; }
+.confirm-body p { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--text2); white-space: pre-line; }
+
 /* Toasts */
 .toasts {
   position: fixed;

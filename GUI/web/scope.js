@@ -234,6 +234,7 @@ export function createScope(canvas, ledger, hooks = {}) {
     clear() { D = null; ghosts = []; win = null; requestDraw(); },
     setView(v) { Object.assign(view, v); if (!view.persist) ghosts = []; if (D) win = bounds(); requestDraw(); },
     setBusy(b) { busy = b; requestDraw(); },
-    resetView, fit, hasData: () => !!D, png() { return canvas.toDataURL('image/png'); }
+    resetView, fit, hasData: () => !!D, png() { return canvas.toDataURL('image/png'); },
+    yOf: v => Y(v)
   };
 }

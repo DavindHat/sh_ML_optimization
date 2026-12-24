@@ -16,12 +16,13 @@ const COLS = [
 ];
 function f(v, d){ return (v === null || v === undefined || Number.isNaN(v)) ? '' : Number(v).toFixed(d); }
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]));
+function loadJSON(key, fallback){ try{ const v = JSON.parse(localStorage.getItem(key)); return v == null ? fallback : v; }catch(e){ return fallback; } }
 
 const S = {
   st: null, records: [], sample: null, preview: null, job: null,
   filter: 'all', search: '', sort: { key:'sample_name', dir:1 },
   cols: COLS.map(c => c[0]), selected: new Set(), undo: [], logs: [], logFilter: 'all',
-  views: JSON.parse(localStorage.getItem('mpk.views') || '[]'),
+  views: loadJSON('mpk.views', []),
   sound: localStorage.getItem('mpk.sound') !== 'off',
   fs: { target:'input', path:'', selected:null }, dirty: false, previewTimer: 0, lastFollow: 0,
 };
@@ -223,6 +224,7 @@ function renderTable(){
       if(key === 'energy' && v != null && v <= 0) td.classList.add('neg');
       if(key === 'isolation_resistance'){
         td.title = 'Двойной клик — задать R_iso, МОм';
+        td.onclick = e => e.stopPropagation();
         td.ondblclick = e => { e.stopPropagation(); editRiso(td, r); };
       }
       row.appendChild(td);
@@ -269,7 +271,8 @@ function pick(name){ selectSample(name); switchView('scope'); }
 
 /* ---------- превью ---------- */
 function selectSample(name){
-  S.sample = name; renderSamples(); renderTable(); schedulePreview(0);
+  S.sample = name; localStorage.setItem('mpk.sample', name);
+  renderSamples(); renderTable(); schedulePreview(0);
 }
 function schedulePreview(delay = 140){
   clearTimeout(S.previewTimer);
@@ -301,7 +304,7 @@ function setParam(key, value){
   if(key === 'percent'){ sync('#pctRange', '#pctNum', value); $('#pctVal').textContent = f(value,1) + ' %'; }
   if(key === 'rsq'){ sync('#rsqRange', '#rsqNum', value); $('#rsqVal').textContent = f(value,3) + ' Ом/кв'; }
   clearTimeout(setParam._t);
-  setParam._t = setTimeout(() => api('/api/params', { params:S.st.params }).catch(() => {}), 260);
+  setParam._t = setTimeout(() => api('/api/params', S.st.params).catch(() => {}), 260);
 }
 
 /* ---------- журнал ---------- */
@@ -365,10 +368,30 @@ async function openDrawer(name){
 }
 function closeDrawer(){ $('#drawer').hidden = true; if($('#fsModal').hidden) $('#scrim').hidden = true; }
 
+/* ---------- диалог подтверждения ---------- */
+function confirmDialog(text, { title = 'Подтверждение', yes = 'Удалить' } = {}){
+  return new Promise(resolve => {
+    $('#confirmText').textContent = text;
+    $('#confirmTitle').textContent = title;
+    $('#confirmYes').textContent = yes;
+    $('#confirmModal').hidden = false; $('#scrim').hidden = false;
+    const done = v => {
+      $('#confirmModal').hidden = true;
+      if($('#drawer').hidden && $('#fsModal').hidden) $('#scrim').hidden = true;
+      $('#confirmYes').onclick = $('#confirmNo').onclick = $('#confirmCancel').onclick = null;
+      resolve(v);
+    };
+    $('#confirmYes').onclick = () => done(true);
+    $('#confirmNo').onclick = $('#confirmCancel').onclick = () => done(false);
+    $('#confirmYes').focus();
+  });
+}
+
 /* ---------- удаление / undo ---------- */
 async function removeSamples(names){
   if(!names.length) return;
-  if(!confirm(`Удалить ${names.length} записей из БД?\n${names.slice(0,8).join(', ')}${names.length>8?'…':''}`)) return;
+  const ok = await confirmDialog(`Удалить ${names.length} записей из БД?\n${names.slice(0,8).join(', ')}${names.length>8?'…':''}\nУдаление можно отменить · Ctrl+Z`);
+  if(!ok) return;
   const res = await api('/api/delete', { names });
   S.undo = res.removed; S.selected.clear();
   toast(`Удалено записей: ${res.removed.length}`, 'bad', { label:'Отменить', fn:undoDelete }, 9000);
@@ -418,6 +441,34 @@ function switchView(v){
   localStorage.setItem('mpk.view', v);
 }
 
+/* ---------- настройки вида осциллографа ---------- */
+function applyScopeView(){
+  $('#glowVal').textContent = $('#glowRange').value + '%';
+  $('#lwVal').textContent = (+$('#lwRange').value).toFixed(1);
+  $('#linVal').textContent = (+$('#linRange').value).toFixed(2);
+  scope.setView({ glow:+$('#glowRange').value/100, lw:+$('#lwRange').value,
+    L:+$('#linRange').value, grid:$('#tglGrid').checked, grat:$('#tglGrat').checked,
+    voltage:$('#tglU').checked, logx:$('#tglLogX').checked, logy:$('#tglLogY').checked,
+    persist:$('#tglPersist').checked, palette:$('#paletteSel').value });
+}
+function saveScopeSettings(){
+  localStorage.setItem('mpk.scope', JSON.stringify({
+    glow:$('#glowRange').value, lw:$('#lwRange').value, L:$('#linRange').value,
+    grid:$('#tglGrid').checked, grat:$('#tglGrat').checked, voltage:$('#tglU').checked,
+    logx:$('#tglLogX').checked, logy:$('#tglLogY').checked, persist:$('#tglPersist').checked,
+    palette:$('#paletteSel').value, quality:$('#qualitySel').value }));
+}
+function restoreScopeSettings(){
+  const s = loadJSON('mpk.scope', null); if(!s) return;
+  $('#glowRange').value = s.glow ?? 60; $('#lwRange').value = s.lw ?? 1.6; $('#linRange').value = s.L ?? 0.1;
+  $('#tglGrid').checked = s.grid ?? true; $('#tglGrat').checked = s.grat ?? true;
+  $('#tglU').checked = s.voltage ?? false; $('#tglLogX').checked = s.logx ?? true;
+  $('#tglLogY').checked = s.logy ?? true; $('#tglPersist').checked = s.persist ?? false;
+  if(s.palette) $('#paletteSel').value = s.palette;
+  if(s.quality) $('#qualitySel').value = s.quality;
+  applyScopeView();
+}
+
 /* ---------- события ---------- */
 function bind(){
   $('#runBtn').onclick = () => run();
@@ -429,32 +480,25 @@ function bind(){
   $('#inputBrowse').onclick = () => openFs('input');
   $('#resultsBrowse').onclick = () => openFs('results');
   $('#revealBtn').onclick = () => api('/api/reveal', {});
-  $('#modeAbs').onclick = () => { S.st.params.mode = 'abs'; api('/api/params', { params:S.st.params }); renderState(); schedulePreview(0); };
-  $('#modePct').onclick = () => { S.st.params.mode = 'pct'; api('/api/params', { params:S.st.params }); renderState(); schedulePreview(0); };
+  $('#modeAbs').onclick = () => { S.st.params.mode = 'abs'; api('/api/params', S.st.params); renderState(); schedulePreview(0); };
+  $('#modePct').onclick = () => { S.st.params.mode = 'pct'; api('/api/params', S.st.params); renderState(); schedulePreview(0); };
   const link = (range, num, key, scale = 1) => {
     $(range).oninput = e => { setParam(key, +e.target.value); schedulePreview(); };
     $(num).oninput = e => { const v = parseFloat(e.target.value); if(!Number.isNaN(v)){ setParam(key, v); schedulePreview(); } };
   };
   link('#thrRange', '#thrNum', 'threshold'); link('#pctRange', '#pctNum', 'percent'); link('#rsqRange', '#rsqNum', 'rsq');
   $('#resetParams').onclick = async () => {
-    await api('/api/params', { params:{ mode:'abs', threshold:2, percent:10, rsq:2 } });
+    await api('/api/params', { mode:'abs', threshold:2, percent:10, rsq:2 });
     S.st.params = { mode:'abs', threshold:2, percent:10, rsq:2 }; renderState(); schedulePreview(0);
     toast('Параметры сброшены к значениям CLI', 'ok', null, 3000);
   };
   ['#optPng','#optFollow','#optClear'].forEach(sel => $(sel).onchange = () =>
     api('/api/params', { options:{ png:$('#optPng').checked, follow:$('#optFollow').checked, clear:$('#optClear').checked } }));
   $$('.tab').forEach(t => t.onclick = () => switchView(t.dataset.view));
-  const sv = () => scope.setView({ glow:+$('#glowRange').value/100, lw:+$('#lwRange').value,
-    L:+$('#linRange').value, grid:$('#tglGrid').checked, grat:$('#tglGrat').checked,
-    voltage:$('#tglU').checked, logx:$('#tglLogX').checked, logy:$('#tglLogY').checked,
-    persist:$('#tglPersist').checked, palette:$('#paletteSel').value });
-  ['#glowRange','#lwRange','#linRange'].forEach(s => $(s).oninput = () => {
-    $('#glowVal').textContent = $('#glowRange').value + '%';
-    $('#lwVal').textContent = (+$('#lwRange').value).toFixed(1);
-    $('#linVal').textContent = (+$('#linRange').value).toFixed(2); sv(); });
-  ['#tglGrid','#tglGrat','#tglU','#tglLogX','#tglLogY','#tglPersist'].forEach(s => $(s).onchange = sv);
-  $('#paletteSel').onchange = sv;
-  $('#qualitySel').onchange = () => schedulePreview(0);
+  ['#glowRange','#lwRange','#linRange'].forEach(s => $(s).oninput = () => { applyScopeView(); saveScopeSettings(); });
+  ['#tglGrid','#tglGrat','#tglU','#tglLogX','#tglLogY','#tglPersist'].forEach(s => $(s).onchange = () => { applyScopeView(); saveScopeSettings(); });
+  $('#paletteSel').onchange = () => { applyScopeView(); saveScopeSettings(); };
+  $('#qualitySel').onchange = () => { saveScopeSettings(); schedulePreview(0); };
   $('#resetView').onclick = () => scope.resetView();
   $('#pngBtn').onclick = () => {
     if(!scope.hasData()) return toast('Сначала выберите образец', 'warn');
@@ -493,14 +537,25 @@ function bind(){
     $$('#filterChips button').forEach(b => b.classList.toggle('on', b.dataset.f === S.filter));
     renderTable(); toast('Вид применён: ' + v.name, 'ok', null, 2500);
   };
+  $('#deleteViewBtn').onclick = async () => {
+    const name = $('#viewSel').value;
+    if(!name) return toast('Сначала выберите вид из списка', 'warn', null, 3000);
+    const ok = await confirmDialog(`Удалить сохранённый вид «${name}»?`, { title:'Сохранённые виды' });
+    if(!ok) return;
+    S.views = S.views.filter(v => v.name !== name);
+    localStorage.setItem('mpk.views', JSON.stringify(S.views)); paintViews();
+    toast('Вид удалён: ' + name, 'ok', null, 3000);
+  };
   $$('#logFilters button').forEach(b => b.onclick = () => {
     $$('#logFilters button').forEach(x => x.classList.remove('on')); b.classList.add('on');
     S.logFilter = b.dataset.l; repaintLog(); });
-  $('#logCopy').onclick = () => { navigator.clipboard.writeText(S.logs.map(l => `${l.ts} [${l.level}] ${l.msg}`).join('\n'));
-    toast('Журнал скопирован', 'ok', null, 2500); };
+  $('#logCopy').onclick = async () => {
+    try{ await navigator.clipboard.writeText(S.logs.map(l => `${l.ts} [${l.level}] ${l.msg}`).join('\n'));
+      toast('Журнал скопирован', 'ok', null, 2500);
+    }catch(e){ toast('Не удалось скопировать журнал', 'bad'); } };
   $('#logClear').onclick = () => { S.logs = []; $('#logStream').innerHTML = ''; };
   $('#drawerClose').onclick = closeDrawer;
-  $('#scrim').onclick = () => { closeDrawer(); closeFs(); };
+  $('#scrim').onclick = () => { if(!$('#confirmModal').hidden) $('#confirmNo').click(); closeDrawer(); closeFs(); };
   $('#fsCancel').onclick = closeFs;
   $('#fsUp').onclick = () => fsGo(S.fs.path ? S.fs.path.replace(/[\\/][^\\/]+[\\/]?$/, '') || '' : '');
   $('#fsGo').onclick = () => fsGo($('#fsPath').value.trim());
@@ -521,7 +576,8 @@ function bind(){
     if(mod && e.key.toLowerCase() === 'r'){ e.preventDefault(); run(); }
     else if(mod && e.key.toLowerCase() === 'f'){ e.preventDefault(); switchView('table'); $('#searchInput').focus(); }
     else if(mod && e.key.toLowerCase() === 'z'){ e.preventDefault(); undoDelete(); }
-    else if(e.key === 'Escape'){ if(!$('#fsModal').hidden) closeFs(); else if(!$('#drawer').hidden) closeDrawer(); else api('/api/cancel', {}); }
+    else if(e.key === 'Escape'){ if(!$('#confirmModal').hidden) $('#confirmNo').click();
+      else if(!$('#fsModal').hidden) closeFs(); else if(!$('#drawer').hidden) closeDrawer(); else api('/api/cancel', {}); }
     else if((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !/INPUT|SELECT/.test(document.activeElement.tagName)){
       const names = S.records.map(r => r.sample_name); if(!names.length) return;
       const k = names.indexOf(S.sample), n = (k + (e.key === 'ArrowRight' ? 1 : -1) + names.length) % names.length;
@@ -598,12 +654,19 @@ function connect(){
 
 /* ---------- старт ---------- */
 (async function init(){
-  const savedCols = JSON.parse(localStorage.getItem('mpk.cols') || 'null');
+  const savedCols = loadJSON('mpk.cols', null);
   if(savedCols && savedCols.length === COLS.length) S.cols = savedCols;
-  paintSound(); paintViews(); bind();
-  S.st = await api('/api/state');
+  paintSound(); paintViews(); bind(); restoreScopeSettings();
+  try{ S.st = await api('/api/state'); }catch(e){
+    $('#statusPill').querySelector('span').textContent = 'нет соединения';
+    $('#scopeEmpty').textContent = 'Сервер недоступен — обновите страницу';
+    return;
+  }
   renderState();
   switchView(localStorage.getItem('mpk.view') || 'scope');
-  if(S.st.records.length) selectSample(S.st.records[0].sample_name);
+  const saved = localStorage.getItem('mpk.sample');
+  const first = S.st.records.find(r => r.sample_name === saved) || S.st.records[0];
+  if(first) selectSample(first.sample_name);
   connect();
+  window.__mpk = { S, scope };
 })();
